@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#07111f"><title>NSC Converter</title>
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<header class="topbar"><a class="brand" href="/"><span class="brand-mark">NSC</span><span>NSC <b>CONVERTER</b></span></a><a class="admin-link" href="/admin">Administration ↗</a></header>
+<main class="shell">
+<section class="hero"><div class="eyebrow"><span class="pulse"></span> CONVERTISSEUR MULTIMÉDIA EN LIGNE</div><h1>Vos médias.<br><span>Votre format.</span></h1><p>Téléchargez les contenus que vous êtes autorisé à récupérer ou convertissez vos vidéos en MP3, simplement.</p></section>
+<section class="tabs"><button class="tab active" data-tab="video">⇩ Télécharger une vidéo</button><button class="tab" data-tab="audio">♫ Convertir en MP3</button></section>
+<section class="panel" id="video-panel"><div class="panel-heading"><div><span class="icon">▶</span><div><h2>Téléchargement vidéo</h2><p>Collez le lien d'une vidéo publique autorisée.</p></div></div><span class="tag">YT-DLP</span></div>
+<form id="video-form"><label for="video-url">URL de la vidéo</label><input id="video-url" type="url" placeholder="https://www.youtube.com/watch?v=..." required><label for="video-quality">Qualité souhaitée</label><select id="video-quality"><option value="best">Meilleure qualité disponible</option><option value="1080">Jusqu'à 1080p</option><option value="720">Jusqu'à 720p</option><option value="480">Jusqu'à 480p</option><option value="audio">Audio uniquement</option></select><button class="primary" type="submit">Lancer le téléchargement <span>→</span></button></form></section>
+<section class="panel hidden" id="audio-panel"><div class="panel-heading"><div><span class="icon">♫</span><div><h2>Conversion en MP3</h2><p>Transformez une vidéo en fichier audio.</p></div></div><span class="tag">FFMPEG</span></div>
+<form id="audio-form"><label for="video-file">Sélectionner une vidéo</label><input id="video-file" type="file" accept=".mp4,.mkv,.avi,.mov,.webm,video/*" required><p class="hint">Formats : MP4, MKV, AVI, MOV et WEBM. Limite : <span id="max-upload">500</span> Mo par défaut.</p><label for="audio-quality">Qualité MP3</label><select id="audio-quality"><option value="0">Très élevée</option><option value="2" selected>Élevée (recommandée)</option><option value="4">Bonne</option><option value="6">Standard</option><option value="9">Fichier plus léger</option></select><button class="primary" type="submit">Convertir en MP3 <span>→</span></button></form></section>
+<section id="result" class="result hidden" aria-live="polite"><div class="result-top"><span class="spinner" id="spinner"></span><div><b id="result-title">Traitement en cours</b><p id="result-message">Veuillez patienter…</p></div></div><div class="progress"><span id="progress-bar"></span></div><div class="progress-meta"><span id="progress-value">0%</span><span id="progress-state">EN ATTENTE</span></div><a id="download-result" class="primary download hidden" href="#">Télécharger le résultat ↓</a></section>
+<section class="notice"><span>ⓘ</span><p><b>Utilisation responsable</b><br>Téléchargez uniquement les contenus dont vous détenez les droits ou pour lesquels vous avez reçu une autorisation. Respectez les conditions des plateformes.</p></section>
+<footer>© <span id="year"></span> NSC Converter · Développé par NSC GROUP</footer>
+</main><script src="/static/app.js"></script></body></html>
