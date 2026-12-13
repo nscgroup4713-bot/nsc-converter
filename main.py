@@ -9,6 +9,7 @@ import threading
 import asyncio
 import re
 import base64
+import unicodedata
 from pathlib import Path
 from urllib.parse import urlparse
 from datetime import datetime, timezone, timedelta
@@ -127,6 +128,9 @@ def log_job(job: dict) -> None:
             "finished_at": job.get("finished_at"),
             "error": job.get("error"),
         }
+        for extra in ("filename", "file_size", "storage_path"):
+            if job.get(extra) is not None:
+                row[extra] = job[extra]
         supabase.table("conversions").upsert(row).execute()
     except Exception as exc:
         print("Supabase log error:", str(exc)[:300])
@@ -147,10 +151,17 @@ def log_error(job: dict, exc: Exception) -> None:
 
 
 def _safe_name(name: str) -> str:
-    return re.sub(r"[^A-Za-z0-9._ -]", "_", name)[:180]
+    """Nom de fichier sûr : accents retirés (é -> e), caractères spéciaux remplacés."""
+    plain = unicodedata.normalize("NFKD", name).encode("ascii", "ignore").decode("ascii")
+    return re.sub(r"[^A-Za-z0-9._ -]", "_", plain).strip(" .")[:180] or "fichier"
 
 
 def save_output(path: Path, job: dict) -> None:
+    job["filename"] = path.name
+    job["file_size"] = path.stat().st_size
+    # Le bouton « Télécharger » pointe toujours vers cette route du site :
+    # le navigateur reçoit le fichier en pièce jointe, sans ouvrir d'autre page.
+    job["download_url"] = f"/api/jobs/{job['id']}/download"
     if supabase:
         try:
             key = f"{job['id']}/{_safe_name(path.name)}"
@@ -159,17 +170,9 @@ def save_output(path: Path, job: dict) -> None:
                 supabase.storage.from_(OUTPUT_BUCKET).upload(
                     key, f, {"content-type": content_type, "upsert": "true"}
                 )
-            signed = supabase.storage.from_(OUTPUT_BUCKET).create_signed_url(key, 3600)
-            job["download_url"] = signed.get("signedURL") or signed.get("signedUrl")
             job["storage_path"] = key
-            job["filename"] = path.name
-            job["file_size"] = path.stat().st_size
-            return
         except Exception as exc:
             print("Supabase storage error:", str(exc)[:300])
-    job["download_url"] = f"/api/jobs/{job['id']}/download"
-    job["filename"] = path.name
-    job["file_size"] = path.stat().st_size
 
 
 def finish(job: dict, output: Path) -> None:
@@ -245,14 +248,13 @@ def friendly_ytdlp_error(exc: Exception) -> str:
     raw = _ANSI_RE.sub("", str(exc))
     low = raw.lower()
     print(f"[yt-dlp {yt_dlp.version.__version__}] erreur brute : {raw[:600]}")
-    if "failed to extract any player response" in low or "player response" in low:
-        return ("YouTube n'a pas répondu à ce serveur : son adresse est probablement bloquée, "
-                "ou les cookies sont absents ou expirés. Vérifiez la page /admin "
-                "(version de yt-dlp, moteur JavaScript, cookies).")
-    if "not a bot" in low or "sign in to confirm" in low:
-        return ("YouTube demande une vérification anti-robot pour ce serveur. "
-                "L'administrateur doit ajouter des cookies YouTube (variable YT_COOKIES_B64) "
-                "ou utiliser un proxy.")
+    if ("failed to extract any player response" in low or "player response" in low
+            or "not a bot" in low or "sign in to confirm" in low):
+        # Message public (visiteurs) ; le détail pour l'administrateur est dans les logs.
+        print("[nsc] YouTube refuse ce serveur (adresse de datacenter probable). "
+              "Solution fiable : proxy résidentiel via YTDLP_PROXY.")
+        return ("Le téléchargement depuis YouTube est momentanément indisponible sur ce serveur. "
+                "Vous pouvez toujours convertir un fichier vidéo en MP3 avec l'onglet « Convertir en MP3 ».")
     if "private video" in low:
         return "Cette vidéo est privée : elle ne peut pas être téléchargée."
     if "members-only" in low or "join this channel" in low:
@@ -419,7 +421,10 @@ def _probe_duration(path: Path) -> float:
 
 def run_mp3(job: dict, input_path: Path, quality: int) -> None:
     with semaphore:
-        output = input_path.with_suffix(".mp3")
+        stem = _safe_name(Path(job.get("source_name") or "audio").stem) or "audio"
+        output = input_path.with_name(f"{stem}.mp3")
+        if output == input_path:
+            output = input_path.with_name(f"{stem}-mp3.mp3")
         try:
             job["status"] = "processing"
             job["progress"] = 5
@@ -710,13 +715,29 @@ def job_status(job_id: str):
 def job_download(job_id: str):
     with jobs_lock:
         job = jobs.get(job_id)
-    if not job or job.get("status") != "completed":
+    row = job
+    if not row and supabase:
+        try:
+            rows = supabase.table("conversions").select("*").eq("id", job_id).limit(1).execute().data
+            row = rows[0] if rows else None
+        except Exception:
+            row = None
+    if not row or row.get("status") != "completed":
         raise HTTPException(404, "Fichier non disponible.")
-    if job.get("download_url") and job["download_url"].startswith("http"):
-        return RedirectResponse(job["download_url"])
-    folder = DATA / job_id
-    files = [p for p in folder.iterdir() if p.is_file() and not p.name.startswith(("source.", "cookies-"))]
-    if not files:
-        raise HTTPException(404, "Fichier expiré.")
-    chosen = max(files, key=lambda p: p.stat().st_size)
-    return FileResponse(chosen, filename=chosen.name)
+    name = row.get("filename")
+    # 1) Fichier présent sur le disque : envoyé directement en pièce jointe.
+    if name:
+        local = DATA / job_id / Path(name).name
+        if local.is_file():
+            return FileResponse(local, filename=name)
+    # 2) Sinon, Supabase Storage avec l'option « download » (pièce jointe).
+    key = row.get("storage_path")
+    if supabase and key:
+        try:
+            signed = supabase.storage.from_(OUTPUT_BUCKET).create_signed_url(key, 600, {"download": True})
+            url = signed.get("signedURL") or signed.get("signedUrl")
+            if url:
+                return RedirectResponse(url)
+        except Exception as exc:
+            print("Supabase signed url error:", str(exc)[:300])
+    raise HTTPException(404, "Fichier expiré. Relancez le traitement.")

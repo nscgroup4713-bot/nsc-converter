@@ -45,7 +45,7 @@ def test_health_reports_ytdlp():
 
 def test_friendly_errors():
     from main import friendly_ytdlp_error as f
-    assert "anti-robot" in f(Exception("Sign in to confirm you\u2019re not a bot"))
+    assert "indisponible" in f(Exception("Sign in to confirm you\u2019re not a bot"))
     assert "privée" in f(Exception("ERROR: Private video"))
     assert "pas accessible" in f(Exception("ERROR: [youtube] abc: This video is not available"))
 
@@ -63,5 +63,10 @@ def test_download_rejects_bad_quality():
 def test_player_response_is_not_reported_as_bot():
     from main import friendly_ytdlp_error as f
     msg = f(Exception("ERROR: [youtube] x: Failed to extract any player response; Confirm you are on the latest version using yt-dlp -U"))
-    assert "anti-robot" not in msg and "pas répondu" in msg
+    assert "indisponible" in msg
 
+
+
+def test_download_unknown_job():
+    r = client.get("/api/jobs/00000000-0000-0000-0000-000000000000/download")
+    assert r.status_code == 404

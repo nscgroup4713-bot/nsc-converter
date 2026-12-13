@@ -132,7 +132,8 @@ function monitor(id) {
         $("#result-title").textContent = "Votre fichier est prêt";
         $("#result-message").textContent = "Le traitement est terminé. Le lien reste valable 1 heure.";
         const a = $("#download-result");
-        a.href = j.download_url || `/api/jobs/${id}/download`;
+        a.href = `/api/jobs/${id}/download`;
+        if (j.filename) a.setAttribute("download", j.filename);
         a.classList.remove("hidden");
         $("#again-btn").classList.remove("hidden");
         if (j.filename) {
