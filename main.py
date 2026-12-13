@@ -244,7 +244,12 @@ def friendly_ytdlp_error(exc: Exception) -> str:
     """Traduit les erreurs techniques de yt-dlp en messages clairs en français."""
     raw = _ANSI_RE.sub("", str(exc))
     low = raw.lower()
-    if "not a bot" in low or "confirm you" in low:
+    print(f"[yt-dlp {yt_dlp.version.__version__}] erreur brute : {raw[:600]}")
+    if "failed to extract any player response" in low or "player response" in low:
+        return ("YouTube n'a pas répondu à ce serveur : son adresse est probablement bloquée, "
+                "ou les cookies sont absents ou expirés. Vérifiez la page /admin "
+                "(version de yt-dlp, moteur JavaScript, cookies).")
+    if "not a bot" in low or "sign in to confirm" in low:
         return ("YouTube demande une vérification anti-robot pour ce serveur. "
                 "L'administrateur doit ajouter des cookies YouTube (variable YT_COOKIES_B64) "
                 "ou utiliser un proxy.")

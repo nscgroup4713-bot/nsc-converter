@@ -59,3 +59,9 @@ def test_download_rejects_bad_quality():
     r = client.post("/api/download", json={"url": "https://example.com/v", "quality": "8k"})
     assert r.status_code in (400, 429)
 
+
+def test_player_response_is_not_reported_as_bot():
+    from main import friendly_ytdlp_error as f
+    msg = f(Exception("ERROR: [youtube] x: Failed to extract any player response; Confirm you are on the latest version using yt-dlp -U"))
+    assert "anti-robot" not in msg and "pas répondu" in msg
+
