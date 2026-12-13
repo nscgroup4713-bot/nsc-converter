@@ -1,59 +1,91 @@
 <!doctype html>
 <html lang="fr">
-<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Administration · NSC Converter</title><link rel="stylesheet" href="/static/style.css"></head>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#0B1F44">
+<meta name="robots" content="noindex,nofollow">
+<title>Administration · NSC Converter</title>
+<link rel="icon" type="image/svg+xml" href="/static/brand/favicon.svg">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Montserrat:wght@700;800&family=Roboto:wght@400;500&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/static/style.css">
+</head>
 <body>
-<header class="topbar"><a class="brand" href="/"><span class="brand-mark">NSC</span><span>NSC <b>CONVERTER</b></span></a><a class="admin-link" href="/">← Retour à l'accueil</a></header>
+<header class="topbar">
+  <div class="topbar-in">
+    <a class="logo" href="/" aria-label="NSC Converter — accueil"><img src="/static/brand/logo-horizontal.svg" alt="NSC Converter" height="46"></a>
+    <nav><a class="nav-link" href="/">← Retour à l'accueil</a></nav>
+  </div>
+</header>
+
+<section class="hero admin-hero">
+  <div class="hero-in">
+    <p class="eyebrow">Espace sécurisé</p>
+    <h1>Administration<span class="accent">.</span></h1>
+    <p class="lead">Suivi des traitements et état de la plateforme.</p>
+  </div>
+</section>
+
 <main class="shell admin-shell">
-<section class="hero"><div class="eyebrow">ESPACE SÉCURISÉ</div><h1>Administration<span>.</span></h1><p>Suivi des traitements et activité de la plateforme.</p></section>
+  <section id="login-box" class="card" style="max-width:480px;margin-inline:auto">
+    <header class="card-head"><div><h2>Connexion administrateur</h2><p>Saisissez votre mot de passe pour continuer.</p></div></header>
+    <form id="login-form">
+      <label for="password">Mot de passe</label>
+      <input type="password" id="password" autocomplete="current-password" required>
+      <button class="primary" type="submit">Se connecter</button>
+      <p class="error" id="login-error" role="alert"></p>
+    </form>
+  </section>
 
-<section id="login-box" class="panel">
-  <h2>Connexion administrateur</h2>
-  <form id="login-form">
-    <label for="password">Mot de passe</label>
-    <input type="password" id="password" autocomplete="current-password" required>
-    <button class="primary">Se connecter →</button>
-    <p class="error" id="login-error"></p>
-  </form>
-</section>
+  <section id="dashboard" class="hidden">
+    <div class="sys" id="sys" aria-label="État du serveur"></div>
+    <div class="stats">
+      <div class="stat navy"><span>Traitements affichés</span><b id="total">0</b></div>
+      <div class="stat red"><span>Téléchargements vidéo</span><b id="videos">0</b></div>
+      <div class="stat"><span>Conversions MP3</span><b id="mp3s">0</b></div>
+      <div class="stat ok"><span>Terminés</span><b id="done">0</b></div>
+      <div class="stat orange"><span>En erreur</span><b id="failed">0</b></div>
+    </div>
 
-<section id="dashboard" class="hidden">
-  <div class="stats">
-    <div class="stat"><span>Traitements affichés</span><b id="total">0</b></div>
-    <div class="stat"><span>Téléchargements vidéo</span><b id="videos">0</b></div>
-    <div class="stat"><span>Conversions MP3</span><b id="mp3s">0</b></div>
-    <div class="stat"><span>Terminés</span><b id="done">0</b></div>
-    <div class="stat"><span>En erreur</span><b id="failed">0</b></div>
-  </div>
-
-  <div class="panel">
-    <div class="panel-heading">
-      <div><h2>Historique récent</h2><p>Les 200 derniers traitements.</p></div>
-      <button class="secondary" id="refresh">Actualiser ↻</button>
+    <div class="card">
+      <div class="panel-top">
+        <div><h2>Historique récent</h2><p>Les 200 derniers traitements, actualisés automatiquement.</p></div>
+        <button class="secondary" id="refresh" type="button">Actualiser</button>
+      </div>
+      <div class="filters">
+        <input id="search" type="search" placeholder="Rechercher par nom…" aria-label="Rechercher">
+        <select id="filter-status" aria-label="Filtrer par état">
+          <option value="">Tous les états</option>
+          <option value="queued">En file</option>
+          <option value="processing">En cours</option>
+          <option value="completed">Terminés</option>
+          <option value="failed">Échoués</option>
+        </select>
+        <select id="filter-kind" aria-label="Filtrer par type">
+          <option value="">Tous les types</option>
+          <option value="video">Vidéo</option>
+          <option value="mp3">MP3</option>
+        </select>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>Type</th><th>Fichier / source</th><th>État</th><th>Progression</th><th>Date</th></tr></thead>
+          <tbody id="jobs"></tbody>
+        </table>
+      </div>
+      <button class="secondary logout" id="logout" type="button">Déconnexion</button>
     </div>
-    <div class="filters">
-      <input id="search" type="search" placeholder="Rechercher par nom…">
-      <select id="filter-status">
-        <option value="">Tous les états</option>
-        <option value="queued">En file</option>
-        <option value="processing">En cours</option>
-        <option value="completed">Terminés</option>
-        <option value="failed">Échoués</option>
-      </select>
-      <select id="filter-kind">
-        <option value="">Tous les types</option>
-        <option value="video">Vidéo</option>
-        <option value="mp3">MP3</option>
-      </select>
-    </div>
-    <div class="table-wrap">
-      <table>
-        <thead><tr><th>Type</th><th>Fichier / source</th><th>État</th><th>Progression</th><th>Date</th></tr></thead>
-        <tbody id="jobs"></tbody>
-      </table>
-    </div>
-    <button class="secondary logout" id="logout">Déconnexion</button>
-  </div>
-</section>
+  </section>
 </main>
+
+<footer class="foot">
+  <div class="foot-in">
+    <img src="/static/brand/logo-horizontal-dark.svg" alt="NSC Converter" height="44">
+    <p>© <span id="year"></span> NSC Converter · Développé par <b>NSC GROUP</b></p>
+  </div>
+</footer>
 <script src="/static/admin.js"></script>
-</body></html>
+</body>
+</html>

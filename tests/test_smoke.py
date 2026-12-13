@@ -36,3 +36,26 @@ def test_reject_ssrf_localhost():
 def test_reject_unknown_job():
     r = client.get("/api/jobs/00000000-0000-0000-0000-000000000000")
     assert r.status_code == 404
+
+
+def test_health_reports_ytdlp():
+    j = client.get("/health").json()
+    assert "yt_dlp" in j and "js_runtimes" in j
+
+
+def test_friendly_errors():
+    from main import friendly_ytdlp_error as f
+    assert "anti-robot" in f(Exception("Sign in to confirm you\u2019re not a bot"))
+    assert "privée" in f(Exception("ERROR: Private video"))
+    assert "pas accessible" in f(Exception("ERROR: [youtube] abc: This video is not available"))
+
+
+def test_preview_rejects_ssrf():
+    r = client.post("/api/preview", json={"url": "http://127.0.0.1/"})
+    assert r.status_code == 400
+
+
+def test_download_rejects_bad_quality():
+    r = client.post("/api/download", json={"url": "https://example.com/v", "quality": "8k"})
+    assert r.status_code in (400, 429)
+

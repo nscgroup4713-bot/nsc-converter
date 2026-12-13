@@ -8,6 +8,7 @@ import ipaddress
 import threading
 import asyncio
 import re
+import base64
 from pathlib import Path
 from urllib.parse import urlparse
 from datetime import datetime, timezone, timedelta
@@ -15,7 +16,7 @@ from contextlib import asynccontextmanager
 
 import httpx
 from fastapi import FastAPI, UploadFile, File, Form, HTTPException, Request, BackgroundTasks
-from fastapi.responses import FileResponse, RedirectResponse, JSONResponse
+from fastapi.responses import FileResponse, RedirectResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from fastapi.middleware.cors import CORSMiddleware
 from itsdangerous import URLSafeTimedSerializer, BadSignature, SignatureExpired
@@ -37,6 +38,24 @@ JOB_TTL_HOURS = int(os.getenv("JOB_TTL_HOURS", "6"))
 MAX_CONCURRENT_JOBS = int(os.getenv("MAX_CONCURRENT_JOBS", "2"))
 ENV = os.getenv("ENV", "production").lower()
 COOKIE_SECURE = os.getenv("COOKIE_SECURE", "1" if ENV == "production" else "0") == "1"
+
+# --- YouTube / yt-dlp : options de contournement des blocages « serveur » ---
+# Cookies (format Netscape) : YT_COOKIES_B64 (base64) ou YT_COOKIES (texte brut).
+# Proxy sortant (ex. proxy résidentiel) : YTDLP_PROXY=http://user:pass@hote:port
+YTDLP_PROXY = os.getenv("YTDLP_PROXY", "").strip() or None
+COOKIES_SRC = DATA / "cookies-source.txt"
+_raw_cookies = ""
+if os.getenv("YT_COOKIES_B64"):
+    try:
+        _raw_cookies = base64.b64decode(os.environ["YT_COOKIES_B64"]).decode("utf-8", "ignore")
+    except Exception:
+        print("YT_COOKIES_B64 invalide : ignoré.")
+elif os.getenv("YT_COOKIES"):
+    _raw_cookies = os.environ["YT_COOKIES"].replace("\\n", "\n")
+if _raw_cookies.strip():
+    COOKIES_SRC.write_text(_raw_cookies, encoding="utf-8")
+    COOKIES_SRC.chmod(0o600)
+HAS_COOKIES = COOKIES_SRC.exists()
 
 SESSION_SECRET = os.getenv("SESSION_SECRET", "")
 if not SESSION_SECRET or SESSION_SECRET == "change-this-secret-before-deploy" or len(SESSION_SECRET) < 32:
@@ -67,8 +86,8 @@ def now_iso() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
-def rate_limit(request: Request, limit: int = 8, window: int = 60) -> None:
-    ip = request.client.host if request.client else "unknown"
+def rate_limit(request: Request, limit: int = 8, window: int = 60, bucket: str = "") -> None:
+    ip = (request.client.host if request.client else "unknown") + bucket
     current = time.time()
     with rate_lock:
         hits = [t for t in rate_hits.get(ip, []) if current - t < window]
@@ -161,9 +180,9 @@ def finish(job: dict, output: Path) -> None:
     log_job(job)
 
 
-def fail(job: dict, exc: Exception) -> None:
+def fail(job: dict, exc: Exception, message: str | None = None) -> None:
     job["status"] = "failed"
-    job["error"] = str(exc)[:500]
+    job["error"] = (message or str(exc))[:500]
     job["finished_at"] = now_iso()
     log_job(job)
     log_error(job, exc)
@@ -218,6 +237,74 @@ async def check_public_url_final(url: str) -> str:
 
 
 # ---------- yt-dlp ----------
+_ANSI_RE = re.compile(r"\x1b\[[0-9;]*m")
+
+
+def friendly_ytdlp_error(exc: Exception) -> str:
+    """Traduit les erreurs techniques de yt-dlp en messages clairs en français."""
+    raw = _ANSI_RE.sub("", str(exc))
+    low = raw.lower()
+    if "not a bot" in low or "confirm you" in low:
+        return ("YouTube demande une vérification anti-robot pour ce serveur. "
+                "L'administrateur doit ajouter des cookies YouTube (variable YT_COOKIES_B64) "
+                "ou utiliser un proxy.")
+    if "private video" in low:
+        return "Cette vidéo est privée : elle ne peut pas être téléchargée."
+    if "members-only" in low or "join this channel" in low:
+        return "Cette vidéo est réservée aux membres de la chaîne."
+    if "age" in low and ("restricted" in low or "confirm your age" in low):
+        return "Cette vidéo est soumise à une restriction d'âge et nécessite une connexion."
+    if "live event" in low or "is live" in low or "premieres in" in low:
+        return "Les directs et les premières à venir ne sont pas pris en charge."
+    if "copyright" in low or "blocked it" in low or "country" in low:
+        return "Cette vidéo est bloquée (droits d'auteur ou restriction géographique)."
+    if "this video is not available" in low or "video unavailable" in low:
+        return ("Cette vidéo n'est pas accessible depuis le serveur : elle est supprimée, "
+                "restreinte, ou YouTube bloque ce serveur. Essayez une autre vidéo.")
+    if "http error 403" in low or "http error 429" in low:
+        return "YouTube a temporairement refusé la requête. Réessayez dans quelques minutes."
+    if "requested format is not available" in low:
+        return "Cette qualité n'est pas disponible pour cette vidéo. Choisissez « Meilleure qualité »."
+    if "unsupported url" in low:
+        return "Ce lien n'est pas pris en charge. Collez l'adresse d'une vidéo."
+    if "larger than max-filesize" in low or "max-filesize" in low:
+        return "La vidéo dépasse la taille maximale autorisée."
+    return "Le téléchargement a échoué : " + raw.replace("ERROR: ", "")[:300]
+
+
+def _js_runtimes() -> dict:
+    runtimes: dict = {}
+    for name in ("deno", "node", "bun"):
+        path = shutil.which(name)
+        if path:
+            runtimes[name] = {"path": path}
+    return runtimes
+
+
+def base_ydl_opts(folder: Path | None = None) -> dict:
+    """Options communes yt-dlp (aperçu et téléchargement)."""
+    opts: dict = {
+        "quiet": True,
+        "no_warnings": True,
+        "noplaylist": True,
+        "socket_timeout": 30,
+        "retries": 3,
+        "extractor_retries": 2,
+        # Défis JavaScript de YouTube : moteur Deno + composants EJS
+        "js_runtimes": _js_runtimes() or {"deno": {}},
+        "remote_components": ["ejs:github"],
+    }
+    if YTDLP_PROXY:
+        opts["proxy"] = YTDLP_PROXY
+    if HAS_COOKIES:
+        # Copie par tâche : yt-dlp peut réécrire le fichier de cookies.
+        target = (folder or DATA) / f"cookies-{uuid.uuid4().hex[:8]}.txt"
+        shutil.copyfile(COOKIES_SRC, target)
+        target.chmod(0o600)
+        opts["cookiefile"] = str(target)
+    return opts
+
+
 def _progress_hook(job: dict):
     last = {"t": 0.0}
 
@@ -237,44 +324,75 @@ def _progress_hook(job: dict):
     return hook
 
 
+QUALITIES = {
+    "best": "bv*+ba/b",
+    "1080": "bv*[height<=1080]+ba/b[height<=1080]",
+    "720": "bv*[height<=720]+ba/b[height<=720]",
+    "480": "bv*[height<=480]+ba/b[height<=480]",
+    "audio": "bestaudio/best",
+    "mp3": "bestaudio/best",
+}
+
+
 def run_youtube(job: dict, url: str, quality: str) -> None:
     with semaphore:
         folder = DATA / job["id"]
         folder.mkdir(parents=True, exist_ok=True)
         try:
             job["status"] = "processing"
+            job["progress"] = 2
             log_job(job)
-            quality_map = {
-                "best": "bv*+ba/b",
-                "1080": "bv*[height<=1080]+ba/b[height<=1080]",
-                "720": "bv*[height<=720]+ba/b[height<=720]",
-                "480": "bv*[height<=480]+ba/b[height<=480]",
-                "audio": "bestaudio/best",
-            }
-            opts = {
-                "format": quality_map.get(quality, "bv*+ba/b"),
+            opts = base_ydl_opts(folder)
+            opts.update({
+                "format": QUALITIES.get(quality, QUALITIES["best"]),
                 "outtmpl": str(folder / "%(title).120B [%(id)s].%(ext)s"),
-                "noplaylist": True,
                 "restrictfilenames": True,
-                "quiet": True,
-                "no_warnings": True,
                 "max_filesize": MAX_VIDEO_BYTES,
                 "merge_output_format": "mp4",
                 "progress_hooks": [_progress_hook(job)],
-                "socket_timeout": 30,
-                "retries": 2,
-            }
+            })
+            if quality == "mp3":
+                opts["postprocessors"] = [{
+                    "key": "FFmpegExtractAudio",
+                    "preferredcodec": "mp3",
+                    "preferredquality": "192",
+                }]
             with yt_dlp.YoutubeDL(opts) as ydl:
                 info = ydl.extract_info(url, download=True)
                 job["source_name"] = (info.get("title") or "Vidéo")[:200]
-            candidates = [p for p in folder.iterdir() if p.is_file()]
+            candidates = [
+                p for p in folder.iterdir()
+                if p.is_file() and not p.name.startswith("cookies-")
+            ]
             if not candidates:
                 raise RuntimeError(
                     "Aucun fichier produit. La vidéo dépasse peut-être la taille maximale autorisée."
                 )
             finish(job, max(candidates, key=lambda p: p.stat().st_size))
         except Exception as exc:
-            fail(job, exc)
+            fail(job, exc, friendly_ytdlp_error(exc))
+        finally:
+            for c in folder.glob("cookies-*.txt"):
+                c.unlink(missing_ok=True)
+
+
+def fetch_preview(url: str) -> dict:
+    opts = base_ydl_opts()
+    opts["skip_download"] = True
+    try:
+        with yt_dlp.YoutubeDL(opts) as ydl:
+            info = ydl.extract_info(url, download=False)
+    finally:
+        if opts.get("cookiefile"):
+            Path(opts["cookiefile"]).unlink(missing_ok=True)
+    if not info:
+        raise RuntimeError("Aucune information trouvée.")
+    return {
+        "title": (info.get("title") or "Vidéo")[:200],
+        "uploader": (info.get("uploader") or info.get("channel") or "")[:120],
+        "duration": info.get("duration"),
+        "thumbnail": info.get("thumbnail"),
+    }
 
 
 # ---------- FFmpeg MP3 avec progression réelle ----------
@@ -379,7 +497,7 @@ async def lifespan(app: FastAPI):
         task.cancel()
 
 
-app = FastAPI(title="NSC Converter", version="1.1.0", lifespan=lifespan)
+app = FastAPI(title="NSC Converter", version="1.2.0", lifespan=lifespan)
 
 _cors = os.getenv("ALLOWED_ORIGINS", "").strip()
 if _cors:
@@ -405,10 +523,18 @@ def admin_page():
     return FileResponse(BASE / "static" / "admin.html")
 
 
+@app.get("/favicon.ico", include_in_schema=False)
+def favicon():
+    return FileResponse(BASE / "static" / "brand" / "favicon.svg", media_type="image/svg+xml")
+
+
 @app.get("/health")
 def health():
     return {
         "status": "ok",
+        "yt_dlp": yt_dlp.version.__version__,
+        "js_runtimes": sorted(_js_runtimes().keys()),
+        "youtube_cookies": HAS_COOKIES,
         "supabase": bool(supabase),
         "env": ENV,
         "max_upload_mb": MAX_UPLOAD_MB,
@@ -482,6 +608,17 @@ def admin_jobs(request: Request, q: str = "", status: str = "", kind: str = ""):
     return {"jobs": rows[:200]}
 
 
+@app.post("/api/preview")
+async def preview_video(request: Request):
+    rate_limit(request, limit=20, bucket=":preview")
+    body = await request.json()
+    safe_url = await check_public_url_final(str(body.get("url", "")).strip())
+    try:
+        return await asyncio.to_thread(fetch_preview, safe_url)
+    except Exception as exc:
+        raise HTTPException(400, friendly_ytdlp_error(exc))
+
+
 @app.post("/api/download")
 async def download_video(request: Request, background: BackgroundTasks):
     rate_limit(request)
@@ -489,7 +626,7 @@ async def download_video(request: Request, background: BackgroundTasks):
     raw_url = str(body.get("url", "")).strip()
     safe_url = await check_public_url_final(raw_url)
     quality = str(body.get("quality", "best"))
-    if quality not in {"best", "1080", "720", "480", "audio"}:
+    if quality not in QUALITIES:
         raise HTTPException(400, "Qualité invalide.")
     jid = str(uuid.uuid4())
     job = {
@@ -573,7 +710,7 @@ def job_download(job_id: str):
     if job.get("download_url") and job["download_url"].startswith("http"):
         return RedirectResponse(job["download_url"])
     folder = DATA / job_id
-    files = [p for p in folder.iterdir() if p.is_file() and not p.name.startswith("source.")]
+    files = [p for p in folder.iterdir() if p.is_file() and not p.name.startswith(("source.", "cookies-"))]
     if not files:
         raise HTTPException(404, "Fichier expiré.")
     chosen = max(files, key=lambda p: p.stat().st_size)

@@ -33,3 +33,9 @@ services:
         sync: false
       - key: ALLOWED_ORIGINS
         sync: false
+      - key: YTDLP_AUTO_UPDATE
+        value: "1"
+      - key: YT_COOKIES_B64
+        sync: false
+      - key: YTDLP_PROXY
+        sync: false

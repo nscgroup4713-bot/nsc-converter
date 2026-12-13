@@ -1,20 +1,144 @@
 <!doctype html>
 <html lang="fr">
 <head>
-<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="theme-color" content="#07111f"><title>NSC Converter</title>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#0B1F44">
+<title>NSC Converter — Téléchargez. Convertissez. Profitez.</title>
+<meta name="description" content="NSC Converter : téléchargez vos vidéos autorisées et convertissez-les en MP3, simplement et gratuitement.">
+<link rel="icon" type="image/svg+xml" href="/static/brand/favicon.svg">
+<link rel="apple-touch-icon" href="/static/brand/app-icon.svg">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Montserrat:wght@700;800&family=Roboto:wght@400;500&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="/static/style.css">
 </head>
 <body>
-<header class="topbar"><a class="brand" href="/"><span class="brand-mark">NSC</span><span>NSC <b>CONVERTER</b></span></a><a class="admin-link" href="/admin">Administration ↗</a></header>
-<main class="shell">
-<section class="hero"><div class="eyebrow"><span class="pulse"></span> CONVERTISSEUR MULTIMÉDIA EN LIGNE</div><h1>Vos médias.<br><span>Votre format.</span></h1><p>Téléchargez les contenus que vous êtes autorisé à récupérer ou convertissez vos vidéos en MP3, simplement.</p></section>
-<section class="tabs"><button class="tab active" data-tab="video">⇩ Télécharger une vidéo</button><button class="tab" data-tab="audio">♫ Convertir en MP3</button></section>
-<section class="panel" id="video-panel"><div class="panel-heading"><div><span class="icon">▶</span><div><h2>Téléchargement vidéo</h2><p>Collez le lien d'une vidéo publique autorisée.</p></div></div><span class="tag">YT-DLP</span></div>
-<form id="video-form"><label for="video-url">URL de la vidéo</label><input id="video-url" type="url" placeholder="https://www.youtube.com/watch?v=..." required><label for="video-quality">Qualité souhaitée</label><select id="video-quality"><option value="best">Meilleure qualité disponible</option><option value="1080">Jusqu'à 1080p</option><option value="720">Jusqu'à 720p</option><option value="480">Jusqu'à 480p</option><option value="audio">Audio uniquement</option></select><button class="primary" type="submit">Lancer le téléchargement <span>→</span></button></form></section>
-<section class="panel hidden" id="audio-panel"><div class="panel-heading"><div><span class="icon">♫</span><div><h2>Conversion en MP3</h2><p>Transformez une vidéo en fichier audio.</p></div></div><span class="tag">FFMPEG</span></div>
-<form id="audio-form"><label for="video-file">Sélectionner une vidéo</label><input id="video-file" type="file" accept=".mp4,.mkv,.avi,.mov,.webm,video/*" required><p class="hint">Formats : MP4, MKV, AVI, MOV et WEBM. Limite : <span id="max-upload">500</span> Mo par défaut.</p><label for="audio-quality">Qualité MP3</label><select id="audio-quality"><option value="0">Très élevée</option><option value="2" selected>Élevée (recommandée)</option><option value="4">Bonne</option><option value="6">Standard</option><option value="9">Fichier plus léger</option></select><button class="primary" type="submit">Convertir en MP3 <span>→</span></button></form></section>
-<section id="result" class="result hidden" aria-live="polite"><div class="result-top"><span class="spinner" id="spinner"></span><div><b id="result-title">Traitement en cours</b><p id="result-message">Veuillez patienter…</p></div></div><div class="progress"><span id="progress-bar"></span></div><div class="progress-meta"><span id="progress-value">0%</span><span id="progress-state">EN ATTENTE</span></div><a id="download-result" class="primary download hidden" href="#">Télécharger le résultat ↓</a></section>
-<section class="notice"><span>ⓘ</span><p><b>Utilisation responsable</b><br>Téléchargez uniquement les contenus dont vous détenez les droits ou pour lesquels vous avez reçu une autorisation. Respectez les conditions des plateformes.</p></section>
-<footer>© <span id="year"></span> NSC Converter · Développé par NSC GROUP</footer>
-</main><script src="/static/app.js"></script></body></html>
+<a class="skip" href="#main">Aller au contenu</a>
+
+<header class="topbar">
+  <div class="topbar-in">
+    <a class="logo" href="/" aria-label="NSC Converter — accueil"><img src="/static/brand/logo-horizontal.svg" alt="NSC Converter" height="46"></a>
+    <nav><a class="nav-link" href="#comment">Comment ça marche</a><a class="nav-link" href="/admin">Administration</a></nav>
+  </div>
+</header>
+
+<section class="hero">
+  <div class="hero-in hero-grid">
+    <div>
+      <p class="eyebrow">Convertisseur multimédia en ligne</p>
+      <h1>Téléchargez. <span class="accent">Convertissez.</span> Profitez.</h1>
+      <p class="lead">Récupérez les vidéos que vous avez le droit de télécharger ou transformez vos fichiers vidéo en MP3 — sans inscription.</p>
+      <ul class="chips" aria-label="Points forts">
+        <li>Sans inscription</li><li>MP4 · MP3</li><li>Jusqu'à 1080p</li>
+      </ul>
+    </div>
+    <div class="hero-mark" aria-hidden="true"><img src="/static/brand/logo-symbole.svg" alt=""></div>
+  </div>
+</section>
+
+<main id="main" class="shell">
+  <div class="tabs" role="tablist" aria-label="Choisir une fonction">
+    <button class="tab active" role="tab" id="tab-video" aria-selected="true" aria-controls="video-panel" data-tab="video">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m0 0-5-5m5 5 5-5M5 20h14" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      Télécharger une vidéo
+    </button>
+    <button class="tab" role="tab" id="tab-audio" aria-selected="false" aria-controls="audio-panel" data-tab="audio" tabindex="-1">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 18V6l11-2v12M9 18a3 3 0 1 1-3-3 3 3 0 0 1 3 3Zm11-2a3 3 0 1 1-3-3 3 3 0 0 1 3 3Z" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      Convertir en MP3
+    </button>
+  </div>
+
+  <section class="card" id="video-panel" role="tabpanel" aria-labelledby="tab-video">
+    <header class="card-head">
+      <span class="badge badge-red" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M8 5v14l11-7Z" fill="currentColor"/></svg></span>
+      <div><h2>Téléchargement vidéo</h2><p>Collez le lien d'une vidéo publique que vous êtes autorisé à télécharger.</p></div>
+    </header>
+    <form id="video-form" novalidate>
+      <label for="video-url">Lien de la vidéo</label>
+      <div class="url-row">
+        <input id="video-url" type="url" inputmode="url" autocomplete="off" placeholder="https://www.youtube.com/watch?v=…" required>
+        <button type="button" class="ghost" id="paste-btn">Coller</button>
+      </div>
+      <div id="preview" class="preview hidden" aria-live="polite">
+        <img id="preview-thumb" alt="" referrerpolicy="no-referrer">
+        <div class="preview-txt"><b id="preview-title"></b><span id="preview-meta"></span></div>
+      </div>
+      <p id="preview-error" class="inline-error hidden" role="alert"></p>
+
+      <label for="video-quality">Format et qualité</label>
+      <select id="video-quality">
+        <option value="best">Vidéo — meilleure qualité disponible</option>
+        <option value="1080">Vidéo — jusqu'à 1080p</option>
+        <option value="720">Vidéo — jusqu'à 720p</option>
+        <option value="480">Vidéo — jusqu'à 480p (plus léger)</option>
+        <option value="mp3">Audio MP3 (192 kb/s)</option>
+        <option value="audio">Audio d'origine (M4A / WebM)</option>
+      </select>
+      <button class="primary" type="submit" id="video-submit">Télécharger</button>
+    </form>
+  </section>
+
+  <section class="card hidden" id="audio-panel" role="tabpanel" aria-labelledby="tab-audio">
+    <header class="card-head">
+      <span class="badge badge-blue" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M9 18V6l11-2v12" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/><circle cx="6" cy="18" r="3" fill="currentColor"/><circle cx="17" cy="16" r="3" fill="currentColor"/></svg></span>
+      <div><h2>Conversion en MP3</h2><p>Envoyez une vidéo, récupérez uniquement le son.</p></div>
+    </header>
+    <form id="audio-form" novalidate>
+      <label for="video-file">Votre fichier vidéo</label>
+      <label class="drop" id="drop" for="video-file">
+        <input id="video-file" type="file" accept=".mp4,.mkv,.avi,.mov,.webm,video/*">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 16V4m0 0-4 4m4-4 4 4M4 15v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        <span id="drop-title"><b>Choisissez un fichier</b> ou glissez-le ici</span>
+        <small id="drop-hint">MP4, MKV, AVI, MOV, WEBM — <span id="max-upload">500</span> Mo maximum</small>
+      </label>
+      <label for="audio-quality">Qualité du MP3</label>
+      <select id="audio-quality">
+        <option value="0">Très élevée</option>
+        <option value="2" selected>Élevée (recommandée)</option>
+        <option value="4">Bonne</option>
+        <option value="6">Standard</option>
+        <option value="9">Fichier plus léger</option>
+      </select>
+      <button class="primary" type="submit" id="audio-submit">Convertir en MP3</button>
+    </form>
+  </section>
+
+  <section id="result" class="card result hidden" aria-live="polite">
+    <div class="result-top">
+      <span class="state" id="state-icon"><i class="spin"></i></span>
+      <div><b id="result-title">Traitement en cours</b><p id="result-message">Veuillez patienter…</p></div>
+    </div>
+    <div class="progress" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" id="progress"><span id="progress-bar"></span></div>
+    <div class="progress-meta"><span id="progress-value">0 %</span><span id="progress-state">En attente</span></div>
+    <div id="file-info" class="file-info hidden"><b id="file-name"></b><span id="file-size"></span></div>
+    <div class="result-actions">
+      <a id="download-result" class="primary download hidden" href="#" download>Télécharger le fichier</a>
+      <button type="button" class="ghost hidden" id="again-btn">Nouvelle demande</button>
+    </div>
+  </section>
+
+  <section class="steps" id="comment" aria-labelledby="steps-title">
+    <h2 id="steps-title">Comment ça marche</h2>
+    <ol>
+      <li><span class="num">1</span><div><b>Collez ou choisissez</b><p>Un lien de vidéo, ou un fichier de votre appareil.</p></div></li>
+      <li><span class="num">2</span><div><b>Lancez le traitement</b><p>La progression s'affiche en direct, sans rien installer.</p></div></li>
+      <li><span class="num">3</span><div><b>Récupérez votre fichier</b><p>Disponible 1 heure après la fin du traitement.</p></div></li>
+    </ol>
+  </section>
+
+  <aside class="notice" role="note">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10" fill="none" stroke="currentColor" stroke-width="2"/><path d="M12 11v6m0-10v.01" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/></svg>
+    <p><b>Utilisation responsable.</b> Téléchargez uniquement des contenus dont vous détenez les droits ou pour lesquels vous avez une autorisation, et respectez les conditions d'utilisation des plateformes.</p>
+  </aside>
+</main>
+
+<footer class="foot">
+  <div class="foot-in">
+    <img src="/static/brand/logo-horizontal-dark.svg" alt="NSC Converter" height="44">
+    <p>© <span id="year"></span> NSC Converter · Développé par <b>NSC GROUP</b></p>
+  </div>
+</footer>
+<script src="/static/app.js"></script>
+</body>
+</html>
