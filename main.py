@@ -1,0 +1,580 @@
+import os
+import uuid
+import time
+import shutil
+import secrets
+import socket
+import ipaddress
+import threading
+import asyncio
+import re
+from pathlib import Path
+from urllib.parse import urlparse
+from datetime import datetime, timezone, timedelta
+from contextlib import asynccontextmanager
+
+import httpx
+from fastapi import FastAPI, UploadFile, File, Form, HTTPException, Request, BackgroundTasks
+from fastapi.responses import FileResponse, RedirectResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
+from fastapi.middleware.cors import CORSMiddleware
+from itsdangerous import URLSafeTimedSerializer, BadSignature, SignatureExpired
+from supabase import create_client
+import yt_dlp
+import subprocess
+
+# ---------- Configuration ----------
+BASE = Path(__file__).resolve().parent
+DATA = Path(os.getenv("DATA_DIR", "/tmp/nsc-converter"))
+DATA.mkdir(parents=True, exist_ok=True)
+
+MAX_UPLOAD_MB = int(os.getenv("MAX_UPLOAD_MB", "500"))
+MAX_UPLOAD_BYTES = MAX_UPLOAD_MB * 1024 * 1024
+MAX_VIDEO_BYTES = int(os.getenv("MAX_VIDEO_BYTES", str(1024 * 1024 * 1024)))  # 1 Go
+ALLOWED_EXTENSIONS = {".mp4", ".mkv", ".avi", ".mov", ".webm"}
+OUTPUT_BUCKET = os.getenv("SUPABASE_STORAGE_BUCKET", "nsc-converter")
+JOB_TTL_HOURS = int(os.getenv("JOB_TTL_HOURS", "6"))
+MAX_CONCURRENT_JOBS = int(os.getenv("MAX_CONCURRENT_JOBS", "2"))
+ENV = os.getenv("ENV", "production").lower()
+COOKIE_SECURE = os.getenv("COOKIE_SECURE", "1" if ENV == "production" else "0") == "1"
+
+SESSION_SECRET = os.getenv("SESSION_SECRET", "")
+if not SESSION_SECRET or SESSION_SECRET == "change-this-secret-before-deploy" or len(SESSION_SECRET) < 32:
+    raise RuntimeError(
+        "SESSION_SECRET manquant ou trop faible (min 32 caractères). "
+        "Définissez une valeur aléatoire, ex: python -c \"import secrets;print(secrets.token_urlsafe(48))\""
+    )
+
+ADMIN_PASSWORD = os.getenv("ADMIN_PASSWORD", "")
+if not ADMIN_PASSWORD or len(ADMIN_PASSWORD) < 10:
+    raise RuntimeError("ADMIN_PASSWORD manquant ou trop faible (min 10 caractères).")
+
+serializer = URLSafeTimedSerializer(SESSION_SECRET)
+supabase = None
+if os.getenv("SUPABASE_URL") and os.getenv("SUPABASE_SERVICE_ROLE_KEY"):
+    supabase = create_client(os.environ["SUPABASE_URL"], os.environ["SUPABASE_SERVICE_ROLE_KEY"])
+
+# ---------- État global (thread-safe) ----------
+jobs: dict[str, dict] = {}
+jobs_lock = threading.Lock()
+rate_hits: dict[str, list[float]] = {}
+rate_lock = threading.Lock()
+semaphore = threading.BoundedSemaphore(MAX_CONCURRENT_JOBS)
+
+
+# ---------- Utilitaires ----------
+def now_iso() -> str:
+    return datetime.now(timezone.utc).isoformat()
+
+
+def rate_limit(request: Request, limit: int = 8, window: int = 60) -> None:
+    ip = request.client.host if request.client else "unknown"
+    current = time.time()
+    with rate_lock:
+        hits = [t for t in rate_hits.get(ip, []) if current - t < window]
+        if len(hits) >= limit:
+            raise HTTPException(429, "Trop de demandes. Réessayez dans une minute.")
+        hits.append(current)
+        rate_hits[ip] = hits
+
+
+def admin_ok(request: Request) -> bool:
+    token = request.cookies.get("nsc_admin")
+    if not token:
+        return False
+    try:
+        data = serializer.loads(token, max_age=60 * 60 * 12)
+        return data.get("role") == "admin"
+    except (BadSignature, SignatureExpired):
+        return False
+
+
+def require_admin(request: Request) -> None:
+    if not admin_ok(request):
+        raise HTTPException(401, "Connexion administrateur requise.")
+
+
+def log_job(job: dict) -> None:
+    if not supabase:
+        return
+    try:
+        row = {
+            "id": job["id"],
+            "kind": job["kind"],
+            "source_name": job.get("source_name"),
+            "status": job["status"],
+            "progress": int(job.get("progress", 0)),
+            "created_at": job["created_at"],
+            "finished_at": job.get("finished_at"),
+            "error": job.get("error"),
+        }
+        supabase.table("conversions").upsert(row).execute()
+    except Exception as exc:
+        print("Supabase log error:", str(exc)[:300])
+
+
+def log_error(job: dict, exc: Exception) -> None:
+    if not supabase:
+        return
+    try:
+        supabase.table("error_logs").insert({
+            "job_id": job["id"],
+            "kind": job["kind"],
+            "message": str(exc)[:1000],
+            "created_at": now_iso(),
+        }).execute()
+    except Exception as e:
+        print("Supabase error_log insert failed:", str(e)[:200])
+
+
+def _safe_name(name: str) -> str:
+    return re.sub(r"[^A-Za-z0-9._ -]", "_", name)[:180]
+
+
+def save_output(path: Path, job: dict) -> None:
+    if supabase:
+        try:
+            key = f"{job['id']}/{_safe_name(path.name)}"
+            content_type = "audio/mpeg" if path.suffix.lower() == ".mp3" else "video/mp4"
+            with path.open("rb") as f:
+                supabase.storage.from_(OUTPUT_BUCKET).upload(
+                    key, f, {"content-type": content_type, "upsert": "true"}
+                )
+            signed = supabase.storage.from_(OUTPUT_BUCKET).create_signed_url(key, 3600)
+            job["download_url"] = signed.get("signedURL") or signed.get("signedUrl")
+            job["storage_path"] = key
+            job["filename"] = path.name
+            job["file_size"] = path.stat().st_size
+            return
+        except Exception as exc:
+            print("Supabase storage error:", str(exc)[:300])
+    job["download_url"] = f"/api/jobs/{job['id']}/download"
+    job["filename"] = path.name
+    job["file_size"] = path.stat().st_size
+
+
+def finish(job: dict, output: Path) -> None:
+    job["status"] = "completed"
+    job["progress"] = 100
+    job["finished_at"] = now_iso()
+    save_output(output, job)
+    log_job(job)
+
+
+def fail(job: dict, exc: Exception) -> None:
+    job["status"] = "failed"
+    job["error"] = str(exc)[:500]
+    job["finished_at"] = now_iso()
+    log_job(job)
+    log_error(job, exc)
+
+
+# ---------- Anti-SSRF ----------
+def _ip_is_public(ip_str: str) -> bool:
+    try:
+        ip = ipaddress.ip_address(ip_str)
+    except ValueError:
+        return False
+    return ip.is_global and not ip.is_private and not ip.is_loopback and not ip.is_link_local
+
+
+def check_public_url(url: str) -> str:
+    parsed = urlparse(url)
+    if parsed.scheme not in {"http", "https"} or not parsed.hostname:
+        raise HTTPException(400, "Utilisez une adresse HTTP(S) valide.")
+    host = parsed.hostname.lower()
+    blocked = {"localhost", "127.0.0.1", "0.0.0.0", "::1", "metadata.google.internal"}
+    if host in blocked:
+        raise HTTPException(400, "Adresse non autorisée.")
+    try:
+        infos = socket.getaddrinfo(host, None)
+    except socket.gaierror:
+        raise HTTPException(400, "Nom de domaine inaccessible.")
+    for item in infos:
+        if not _ip_is_public(item[4][0]):
+            raise HTTPException(400, "Cette adresse n'est pas autorisée.")
+    return url
+
+
+async def check_public_url_final(url: str) -> str:
+    """Suit jusqu'à 3 redirections et vérifie que chaque cible est publique (anti-SSRF)."""
+    check_public_url(url)
+    current = url
+    try:
+        async with httpx.AsyncClient(follow_redirects=False, timeout=8.0) as client:
+            for _ in range(3):
+                r = await client.head(current)
+                if r.status_code in (301, 302, 303, 307, 308):
+                    loc = r.headers.get("location")
+                    if not loc:
+                        break
+                    current = str(httpx.URL(current).join(loc))
+                    check_public_url(current)
+                else:
+                    break
+    except httpx.HTTPError as exc:
+        raise HTTPException(400, f"Impossible de vérifier l'URL : {exc.__class__.__name__}")
+    return current
+
+
+# ---------- yt-dlp ----------
+def _progress_hook(job: dict):
+    last = {"t": 0.0}
+
+    def hook(d):
+        if d.get("status") != "downloading":
+            return
+        total = d.get("total_bytes") or d.get("total_bytes_estimate") or 0
+        done = d.get("downloaded_bytes", 0)
+        if total:
+            pct = min(95, int(done / total * 90) + 5)
+            job["progress"] = pct
+        t = time.time()
+        if t - last["t"] > 2:  # throttle DB logs
+            last["t"] = t
+            log_job(job)
+
+    return hook
+
+
+def run_youtube(job: dict, url: str, quality: str) -> None:
+    with semaphore:
+        folder = DATA / job["id"]
+        folder.mkdir(parents=True, exist_ok=True)
+        try:
+            job["status"] = "processing"
+            log_job(job)
+            quality_map = {
+                "best": "bv*+ba/b",
+                "1080": "bv*[height<=1080]+ba/b[height<=1080]",
+                "720": "bv*[height<=720]+ba/b[height<=720]",
+                "480": "bv*[height<=480]+ba/b[height<=480]",
+                "audio": "bestaudio/best",
+            }
+            opts = {
+                "format": quality_map.get(quality, "bv*+ba/b"),
+                "outtmpl": str(folder / "%(title).120B [%(id)s].%(ext)s"),
+                "noplaylist": True,
+                "restrictfilenames": True,
+                "quiet": True,
+                "no_warnings": True,
+                "max_filesize": MAX_VIDEO_BYTES,
+                "merge_output_format": "mp4",
+                "progress_hooks": [_progress_hook(job)],
+                "socket_timeout": 30,
+                "retries": 2,
+            }
+            with yt_dlp.YoutubeDL(opts) as ydl:
+                info = ydl.extract_info(url, download=True)
+                job["source_name"] = (info.get("title") or "Vidéo")[:200]
+            candidates = [p for p in folder.iterdir() if p.is_file()]
+            if not candidates:
+                raise RuntimeError(
+                    "Aucun fichier produit. La vidéo dépasse peut-être la taille maximale autorisée."
+                )
+            finish(job, max(candidates, key=lambda p: p.stat().st_size))
+        except Exception as exc:
+            fail(job, exc)
+
+
+# ---------- FFmpeg MP3 avec progression réelle ----------
+_DUR_RE = re.compile(r"Duration:\s*(\d+):(\d+):(\d+)\.(\d+)")
+_OUT_RE = re.compile(r"out_time_ms=(\d+)")
+
+
+def _probe_duration(path: Path) -> float:
+    try:
+        r = subprocess.run(
+            ["ffprobe", "-v", "error", "-show_entries", "format=duration",
+             "-of", "default=noprint_wrappers=1:nokey=1", str(path)],
+            capture_output=True, text=True, timeout=30,
+        )
+        return float((r.stdout or "0").strip() or 0)
+    except Exception:
+        return 0.0
+
+
+def run_mp3(job: dict, input_path: Path, quality: int) -> None:
+    with semaphore:
+        output = input_path.with_suffix(".mp3")
+        try:
+            job["status"] = "processing"
+            job["progress"] = 5
+            log_job(job)
+            duration = _probe_duration(input_path)
+            q = max(0, min(9, int(quality)))
+            cmd = [
+                "ffmpeg", "-nostdin", "-y",
+                "-i", str(input_path),
+                "-vn", "-codec:a", "libmp3lame", "-q:a", str(q),
+                "-progress", "pipe:1", "-loglevel", "error",
+                str(output),
+            ]
+            proc = subprocess.Popen(
+                cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+            )
+            last_log = 0.0
+            assert proc.stdout is not None
+            for line in proc.stdout:
+                m = _OUT_RE.search(line)
+                if m and duration > 0:
+                    secs = int(m.group(1)) / 1_000_000
+                    job["progress"] = min(98, 5 + int(secs / duration * 93))
+                    t = time.time()
+                    if t - last_log > 2:
+                        last_log = t
+                        log_job(job)
+            proc.wait(timeout=60 * 60)
+            if proc.returncode != 0:
+                stderr = proc.stderr.read() if proc.stderr else ""
+                raise RuntimeError((stderr or "Erreur FFmpeg")[-700:])
+            if not output.exists() or output.stat().st_size == 0:
+                raise RuntimeError("FFmpeg n'a produit aucun fichier.")
+            finish(job, output)
+        except subprocess.TimeoutExpired:
+            fail(job, RuntimeError("La conversion a dépassé la durée maximale autorisée."))
+        except Exception as exc:
+            fail(job, exc)
+        finally:
+            try:
+                input_path.unlink(missing_ok=True)
+            except Exception:
+                pass
+
+
+# ---------- Nettoyage périodique ----------
+async def _cleanup_loop() -> None:
+    while True:
+        try:
+            cutoff = time.time() - JOB_TTL_HOURS * 3600
+            for folder in DATA.iterdir():
+                if not folder.is_dir():
+                    continue
+                try:
+                    mtime = folder.stat().st_mtime
+                except FileNotFoundError:
+                    continue
+                if mtime < cutoff:
+                    shutil.rmtree(folder, ignore_errors=True)
+                    with jobs_lock:
+                        jobs.pop(folder.name, None)
+            # Purge des entrées de rate limit vieilles de plus de 10 min
+            cutoff_rl = time.time() - 600
+            with rate_lock:
+                for ip in list(rate_hits.keys()):
+                    rate_hits[ip] = [t for t in rate_hits[ip] if t > cutoff_rl]
+                    if not rate_hits[ip]:
+                        rate_hits.pop(ip, None)
+        except Exception as exc:
+            print("Cleanup loop error:", str(exc)[:200])
+        await asyncio.sleep(1800)  # 30 min
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    task = asyncio.create_task(_cleanup_loop())
+    try:
+        yield
+    finally:
+        task.cancel()
+
+
+app = FastAPI(title="NSC Converter", version="1.1.0", lifespan=lifespan)
+
+_cors = os.getenv("ALLOWED_ORIGINS", "").strip()
+if _cors:
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=[o.strip() for o in _cors.split(",") if o.strip()],
+        allow_credentials=False,
+        allow_methods=["GET", "POST"],
+        allow_headers=["Content-Type"],
+    )
+
+app.mount("/static", StaticFiles(directory=str(BASE / "static")), name="static")
+
+
+# ---------- Routes ----------
+@app.get("/")
+def home():
+    return FileResponse(BASE / "static" / "index.html")
+
+
+@app.get("/admin")
+def admin_page():
+    return FileResponse(BASE / "static" / "admin.html")
+
+
+@app.get("/health")
+def health():
+    return {
+        "status": "ok",
+        "supabase": bool(supabase),
+        "env": ENV,
+        "max_upload_mb": MAX_UPLOAD_MB,
+        "max_concurrent_jobs": MAX_CONCURRENT_JOBS,
+    }
+
+
+@app.get("/api/config")
+def public_config():
+    return {
+        "max_upload_mb": MAX_UPLOAD_MB,
+        "allowed_extensions": sorted(ALLOWED_EXTENSIONS),
+        "max_video_mb": MAX_VIDEO_BYTES // (1024 * 1024),
+    }
+
+
+@app.post("/api/admin/login")
+async def admin_login(request: Request):
+    rate_limit(request, limit=5)
+    body = await request.json()
+    password = str(body.get("password", ""))
+    if not secrets.compare_digest(password, ADMIN_PASSWORD):
+        raise HTTPException(401, "Mot de passe incorrect.")
+    token = serializer.dumps({"role": "admin"})
+    response = JSONResponse({"ok": True})
+    response.set_cookie(
+        "nsc_admin", token, httponly=True, secure=COOKIE_SECURE,
+        samesite="lax", max_age=43200, path="/",
+    )
+    return response
+
+
+@app.post("/api/admin/logout")
+def admin_logout():
+    response = JSONResponse({"ok": True})
+    response.delete_cookie("nsc_admin", path="/")
+    return response
+
+
+@app.get("/api/admin/me")
+def admin_me(request: Request):
+    return {"authenticated": admin_ok(request)}
+
+
+@app.get("/api/admin/jobs")
+def admin_jobs(request: Request, q: str = "", status: str = "", kind: str = ""):
+    require_admin(request)
+    if supabase:
+        try:
+            query = supabase.table("conversions").select("*").order("created_at", desc=True).limit(500)
+            if status in {"queued", "processing", "completed", "failed"}:
+                query = query.eq("status", status)
+            if kind in {"video", "mp3"}:
+                query = query.eq("kind", kind)
+            rows = query.execute().data
+            if q:
+                needle = q.lower()
+                rows = [r for r in rows if needle in (r.get("source_name") or "").lower()]
+            return {"jobs": rows[:200]}
+        except Exception as exc:
+            print("admin_jobs supabase error:", str(exc)[:200])
+    with jobs_lock:
+        rows = sorted(jobs.values(), key=lambda x: x["created_at"], reverse=True)
+    if status:
+        rows = [r for r in rows if r["status"] == status]
+    if kind:
+        rows = [r for r in rows if r["kind"] == kind]
+    if q:
+        n = q.lower()
+        rows = [r for r in rows if n in (r.get("source_name") or "").lower()]
+    return {"jobs": rows[:200]}
+
+
+@app.post("/api/download")
+async def download_video(request: Request, background: BackgroundTasks):
+    rate_limit(request)
+    body = await request.json()
+    raw_url = str(body.get("url", "")).strip()
+    safe_url = await check_public_url_final(raw_url)
+    quality = str(body.get("quality", "best"))
+    if quality not in {"best", "1080", "720", "480", "audio"}:
+        raise HTTPException(400, "Qualité invalide.")
+    jid = str(uuid.uuid4())
+    job = {
+        "id": jid, "kind": "video",
+        "source_name": urlparse(safe_url).hostname,
+        "status": "queued", "progress": 0, "created_at": now_iso(),
+    }
+    with jobs_lock:
+        jobs[jid] = job
+    log_job(job)
+    background.add_task(run_youtube, job, safe_url, quality)
+    return {"id": jid, "status": "queued"}
+
+
+@app.post("/api/convert")
+async def convert_video(
+    request: Request,
+    background: BackgroundTasks,
+    file: UploadFile = File(...),
+    quality: int = Form(2),
+):
+    rate_limit(request)
+    suffix = Path(file.filename or "").suffix.lower()
+    if suffix not in ALLOWED_EXTENSIONS:
+        raise HTTPException(
+            400, "Format non pris en charge. Formats : MP4, MKV, AVI, MOV, WEBM."
+        )
+    jid = str(uuid.uuid4())
+    folder = DATA / jid
+    folder.mkdir(parents=True, exist_ok=True)
+    source = folder / f"source{suffix}"
+    size = 0
+    try:
+        with source.open("wb") as out:
+            while chunk := await file.read(1024 * 1024):
+                size += len(chunk)
+                if size > MAX_UPLOAD_BYTES:
+                    raise HTTPException(413, f"Fichier trop volumineux (maximum {MAX_UPLOAD_MB} Mo).")
+                out.write(chunk)
+        if size == 0:
+            raise HTTPException(400, "Fichier vide.")
+    except Exception:
+        shutil.rmtree(folder, ignore_errors=True)
+        raise
+    finally:
+        await file.close()
+
+    job = {
+        "id": jid, "kind": "mp3", "source_name": file.filename,
+        "status": "queued", "progress": 0, "created_at": now_iso(),
+    }
+    with jobs_lock:
+        jobs[jid] = job
+    log_job(job)
+    background.add_task(run_mp3, job, source, quality)
+    return {"id": jid, "status": "queued"}
+
+
+@app.get("/api/jobs/{job_id}")
+def job_status(job_id: str):
+    with jobs_lock:
+        job = jobs.get(job_id)
+    if not job:
+        if supabase:
+            try:
+                rows = supabase.table("conversions").select("*").eq("id", job_id).limit(1).execute().data
+                if rows:
+                    return rows[0]
+            except Exception:
+                pass
+        raise HTTPException(404, "Traitement introuvable ou serveur redémarré.")
+    return {k: v for k, v in job.items() if k not in {"storage_path"}}
+
+
+@app.get("/api/jobs/{job_id}/download")
+def job_download(job_id: str):
+    with jobs_lock:
+        job = jobs.get(job_id)
+    if not job or job.get("status") != "completed":
+        raise HTTPException(404, "Fichier non disponible.")
+    if job.get("download_url") and job["download_url"].startswith("http"):
+        return RedirectResponse(job["download_url"])
+    folder = DATA / job_id
+    files = [p for p in folder.iterdir() if p.is_file() and not p.name.startswith("source.")]
+    if not files:
+        raise HTTPException(404, "Fichier expiré.")
+    chosen = max(files, key=lambda p: p.stat().st_size)
+    return FileResponse(chosen, filename=chosen.name)

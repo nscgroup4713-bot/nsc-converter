@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="fr">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Administration · NSC Converter</title><link rel="stylesheet" href="/static/style.css"></head>
+<body>
+<header class="topbar"><a class="brand" href="/"><span class="brand-mark">NSC</span><span>NSC <b>CONVERTER</b></span></a><a class="admin-link" href="/">← Retour à l'accueil</a></header>
+<main class="shell admin-shell">
+<section class="hero"><div class="eyebrow">ESPACE SÉCURISÉ</div><h1>Administration<span>.</span></h1><p>Suivi des traitements et activité de la plateforme.</p></section>
+
+<section id="login-box" class="panel">
+  <h2>Connexion administrateur</h2>
+  <form id="login-form">
+    <label for="password">Mot de passe</label>
+    <input type="password" id="password" autocomplete="current-password" required>
+    <button class="primary">Se connecter →</button>
+    <p class="error" id="login-error"></p>
+  </form>
+</section>
+
+<section id="dashboard" class="hidden">
+  <div class="stats">
+    <div class="stat"><span>Traitements affichés</span><b id="total">0</b></div>
+    <div class="stat"><span>Téléchargements vidéo</span><b id="videos">0</b></div>
+    <div class="stat"><span>Conversions MP3</span><b id="mp3s">0</b></div>
+    <div class="stat"><span>Terminés</span><b id="done">0</b></div>
+    <div class="stat"><span>En erreur</span><b id="failed">0</b></div>
+  </div>
+
+  <div class="panel">
+    <div class="panel-heading">
+      <div><h2>Historique récent</h2><p>Les 200 derniers traitements.</p></div>
+      <button class="secondary" id="refresh">Actualiser ↻</button>
+    </div>
+    <div class="filters">
+      <input id="search" type="search" placeholder="Rechercher par nom…">
+      <select id="filter-status">
+        <option value="">Tous les états</option>
+        <option value="queued">En file</option>
+        <option value="processing">En cours</option>
+        <option value="completed">Terminés</option>
+        <option value="failed">Échoués</option>
+      </select>
+      <select id="filter-kind">
+        <option value="">Tous les types</option>
+        <option value="video">Vidéo</option>
+        <option value="mp3">MP3</option>
+      </select>
+    </div>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>Type</th><th>Fichier / source</th><th>État</th><th>Progression</th><th>Date</th></tr></thead>
+        <tbody id="jobs"></tbody>
+      </table>
+    </div>
+    <button class="secondary logout" id="logout">Déconnexion</button>
+  </div>
+</section>
+</main>
+<script src="/static/admin.js"></script>
+</body></html>

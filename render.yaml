@@ -1,0 +1,35 @@
+services:
+  - type: web
+    name: nsc-converter
+    runtime: docker
+    plan: starter            # free supporté mais disque éphémère + OOM fréquents
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /health
+    autoDeploy: true
+    envVars:
+      - key: ENV
+        value: production
+      - key: DATA_DIR
+        value: /data
+      - key: MAX_UPLOAD_MB
+        value: "500"
+      - key: MAX_VIDEO_BYTES
+        value: "1073741824"
+      - key: MAX_CONCURRENT_JOBS
+        value: "2"
+      - key: JOB_TTL_HOURS
+        value: "6"
+      - key: COOKIE_SECURE
+        value: "1"
+      - key: SUPABASE_STORAGE_BUCKET
+        value: nsc-converter
+      - key: SESSION_SECRET
+        sync: false
+      - key: ADMIN_PASSWORD
+        sync: false
+      - key: SUPABASE_URL
+        sync: false
+      - key: SUPABASE_SERVICE_ROLE_KEY
+        sync: false
+      - key: ALLOWED_ORIGINS
+        sync: false
