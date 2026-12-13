@@ -76,7 +76,7 @@ tabs.forEach((b, i) => {
 function setState(kind) {
   const icon = $("#state-icon"), card = $("#result");
   icon.className = "state" + (kind ? " " + kind : "");
-  icon.innerHTML = kind === "done" ? "✓" : kind === "error" ? "!" : '<i class="spin"></i>';
+  icon.innerHTML = kind === "done" ? '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7.5" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/></svg>' : kind === "error" ? '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 6v8m0 4v.01" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round"/></svg>' : '<i class="spin"></i>';
   card.classList.toggle("is-done", kind === "done");
   card.classList.toggle("is-error", kind === "error");
 }
@@ -188,7 +188,7 @@ async function loadPreview() {
     if (!r.ok) throw new Error(d.detail || "Lien non reconnu");
     $("#preview").classList.remove("loading");
     $("#preview-title").textContent = d.title;
-    $("#preview-meta").textContent = [d.uploader, fmtDuration(d.duration)].filter(Boolean).join(" · ");
+    $("#preview-meta").textContent = [d.uploader, fmtDuration(d.duration)].filter(Boolean).join(" | ");
     if (d.thumbnail) $("#preview-thumb").src = d.thumbnail;
   } catch (err) {
     if (seq !== previewSeq) return;
@@ -259,7 +259,7 @@ function setFile(file) {
   drop.classList.add("has-file");
   const b = document.createElement("b");
   b.textContent = file.name;
-  $("#drop-title").replaceChildren(b, document.createTextNode(` · ${fmtSize(file.size)}`));
+  $("#drop-title").replaceChildren(b, document.createTextNode(` (${fmtSize(file.size)})`));
 }
 fileInput.addEventListener("change", () => setFile(fileInput.files[0]));
 ["dragenter", "dragover"].forEach(ev => drop.addEventListener(ev, e => { e.preventDefault(); drop.classList.add("over"); }));

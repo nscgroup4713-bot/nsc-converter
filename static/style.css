@@ -94,8 +94,9 @@ button{font-family:inherit}
 .result-top p{margin:2px 0 0;color:var(--muted);font-size:14px}
 .state{display:grid;place-items:center;width:40px;height:40px;border-radius:50%;flex:none;background:var(--white);border:1px solid var(--border)}
 .spin{width:20px;height:20px;border:3px solid #C5D1E3;border-top-color:var(--blue);border-radius:50%;animation:spin .8s linear infinite}
-.state.done{background:var(--ok);border-color:var(--ok);color:#fff;font:700 20px var(--font-title)}
-.state.error{background:var(--red);border-color:var(--red);color:#fff;font:700 20px var(--font-title)}
+.state svg{width:22px;height:22px}
+.state.done{background:var(--ok);border-color:var(--ok);color:#fff}
+.state.error{background:var(--red);border-color:var(--red);color:#fff}
 .result.is-error{border-color:var(--red)}
 .result.is-done{border-color:var(--ok)}
 .progress{height:10px;border-radius:99px;background:#E5ECF6;margin:20px 0 8px;overflow:hidden}
@@ -175,3 +176,6 @@ tr:last-child td{border-bottom:0}
   .hero-mark{display:none}
 }
 @media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important;scroll-behavior:auto!important}}
+
+.hero h1 .sep{width:.55em;height:.55em;color:var(--orange);margin:0 .12em;vertical-align:.04em}
+.nav-ico{width:16px;height:16px;vertical-align:-3px;margin-right:4px}
