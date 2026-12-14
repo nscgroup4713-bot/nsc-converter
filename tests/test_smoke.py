@@ -97,3 +97,10 @@ def test_convert_rejects_bad_trim():
     )
     assert r.status_code in (400, 429)
 
+
+def test_youtube_refused_when_disabled():
+    from main import YOUTUBE_ENABLED
+    if not YOUTUBE_ENABLED:
+        r = client.post("/api/preview", json={"url": "https://youtu.be/YOcmSsBfafg"})
+        assert r.status_code == 400 and "YouTube" in r.json()["detail"]
+

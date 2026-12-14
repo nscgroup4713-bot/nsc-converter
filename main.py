@@ -61,13 +61,18 @@ if os.getenv("YT_COOKIES_B64"):
     try:
         _raw_cookies = base64.b64decode(os.environ["YT_COOKIES_B64"]).decode("utf-8", "ignore")
     except Exception:
-        print("YT_COOKIES_B64 invalide : ignoré.")
+        print("YT_COOKIES_B64 invalide : ignoré")
 elif os.getenv("YT_COOKIES"):
     _raw_cookies = os.environ["YT_COOKIES"].replace("\\n", "\n")
 if _raw_cookies.strip():
     COOKIES_SRC.write_text(_raw_cookies, encoding="utf-8")
     COOKIES_SRC.chmod(0o600)
 HAS_COOKIES = COOKIES_SRC.exists()
+# YouTube est désactivé par défaut : les serveurs hébergés y sont bloqués.
+# Mettre YOUTUBE_ENABLED=1 (idéalement avec YTDLP_PROXY) pour le réactiver.
+YOUTUBE_ENABLED = os.getenv("YOUTUBE_ENABLED", "0").strip().lower() in {"1", "true", "yes", "oui"}
+YOUTUBE_HOSTS = ("youtube.com", "youtu.be", "youtube-nocookie.com")
+YOUTUBE_BLOCKED_MESSAGE = "Les liens YouTube ne sont pas pris en charge sur ce site"
 
 SESSION_SECRET = os.getenv("SESSION_SECRET", "")
 if not SESSION_SECRET or SESSION_SECRET == "change-this-secret-before-deploy" or len(SESSION_SECRET) < 32:
@@ -78,7 +83,7 @@ if not SESSION_SECRET or SESSION_SECRET == "change-this-secret-before-deploy" or
 
 ADMIN_PASSWORD = os.getenv("ADMIN_PASSWORD", "")
 if not ADMIN_PASSWORD or len(ADMIN_PASSWORD) < 10:
-    raise RuntimeError("ADMIN_PASSWORD manquant ou trop faible (min 10 caractères).")
+    raise RuntimeError("ADMIN_PASSWORD manquant ou trop faible (min 10 caractères)")
 
 serializer = URLSafeTimedSerializer(SESSION_SECRET)
 supabase = None
@@ -104,7 +109,7 @@ def rate_limit(request: Request, limit: int = 8, window: int = 60, bucket: str =
     with rate_lock:
         hits = [t for t in rate_hits.get(ip, []) if current - t < window]
         if len(hits) >= limit:
-            raise HTTPException(429, "Trop de demandes. Réessayez dans une minute.")
+            raise HTTPException(429, "Trop de demandes, réessayez dans une minute")
         hits.append(current)
         rate_hits[ip] = hits
 
@@ -122,7 +127,7 @@ def admin_ok(request: Request) -> bool:
 
 def require_admin(request: Request) -> None:
     if not admin_ok(request):
-        raise HTTPException(401, "Connexion administrateur requise.")
+        raise HTTPException(401, "Connexion administrateur requise")
 
 
 def log_job(job: dict) -> None:
@@ -162,7 +167,7 @@ def log_error(job: dict, exc: Exception) -> None:
 
 
 def _safe_name(name: str) -> str:
-    """Nom de fichier sûr : accents retirés (é -> e), caractères spéciaux remplacés."""
+    """Nom de fichier sûr : accents retirés (é -> e), caractères spéciaux remplacés"""
     plain = unicodedata.normalize("NFKD", name).encode("ascii", "ignore").decode("ascii")
     return re.sub(r"[^A-Za-z0-9._ -]", "_", plain).strip(" .")[:180] or "fichier"
 
@@ -214,23 +219,23 @@ def _ip_is_public(ip_str: str) -> bool:
 def check_public_url(url: str) -> str:
     parsed = urlparse(url)
     if parsed.scheme not in {"http", "https"} or not parsed.hostname:
-        raise HTTPException(400, "Utilisez une adresse HTTP(S) valide.")
+        raise HTTPException(400, "Utilisez une adresse HTTP(S) valide")
     host = parsed.hostname.lower()
     blocked = {"localhost", "127.0.0.1", "0.0.0.0", "::1", "metadata.google.internal"}
     if host in blocked:
-        raise HTTPException(400, "Adresse non autorisée.")
+        raise HTTPException(400, "Adresse non autorisée")
     try:
         infos = socket.getaddrinfo(host, None)
     except socket.gaierror:
-        raise HTTPException(400, "Nom de domaine inaccessible.")
+        raise HTTPException(400, "Nom de domaine inaccessible")
     for item in infos:
         if not _ip_is_public(item[4][0]):
-            raise HTTPException(400, "Cette adresse n'est pas autorisée.")
+            raise HTTPException(400, "Cette adresse n'est pas autorisée")
     return url
 
 
 async def check_public_url_final(url: str) -> str:
-    """Suit jusqu'à 3 redirections et vérifie que chaque cible est publique (anti-SSRF)."""
+    """Suit jusqu'à 3 redirections et vérifie que chaque cible est publique (anti-SSRF)"""
     check_public_url(url)
     current = url
     try:
@@ -252,19 +257,19 @@ async def check_public_url_final(url: str) -> str:
 
 # ---------- Liens directs et durées ----------
 def parse_time(value: str | None) -> float | None:
-    """Accepte « 90 », « 1:30 », « 01:02:03 » ou « 1:30.5 » ; retourne des secondes."""
+    """Accepte « 90 », « 1:30 », « 01:02:03 » ou « 1:30.5 » ; retourne des secondes"""
     v = (value or "").strip().replace(",", ".")
     if not v:
         return None
     parts = v.split(":")
     if len(parts) > 3:
-        raise HTTPException(400, "Durée invalide. Utilisez le format minutes:secondes, par exemple 1:30.")
+        raise HTTPException(400, "Durée invalide, utilisez le format minutes:secondes, par exemple 1:30")
     try:
         nums = [float(p) for p in parts]
     except ValueError:
-        raise HTTPException(400, "Durée invalide. Utilisez le format minutes:secondes, par exemple 1:30.")
+        raise HTTPException(400, "Durée invalide, utilisez le format minutes:secondes, par exemple 1:30")
     if any(n < 0 for n in nums):
-        raise HTTPException(400, "Durée invalide.")
+        raise HTTPException(400, "Durée invalide")
     total = 0.0
     for n in nums:
         total = total * 60 + n
@@ -289,9 +294,19 @@ def _direct_filename(content_disposition: str | None, url: str, ctype: str) -> s
     return name
 
 
+def is_youtube_url(url: str) -> bool:
+    host = (urlparse(url).hostname or "").lower()
+    return any(host == h or host.endswith("." + h) for h in YOUTUBE_HOSTS)
+
+
+def refuse_youtube_if_disabled(url: str) -> None:
+    if not YOUTUBE_ENABLED and is_youtube_url(url):
+        raise HTTPException(400, YOUTUBE_BLOCKED_MESSAGE)
+
+
 async def probe_url(url: str) -> dict:
     """Examine un lien sans le télécharger : lien direct vers un média ou page web ?
-    Chaque redirection est revérifiée (anti-SSRF)."""
+    Chaque redirection est revérifiée (anti-SSRF)"""
     check_public_url(url)
     current = url
     status, headers = 0, {}
@@ -314,7 +329,7 @@ async def probe_url(url: str) -> dict:
                     continue
                 break
     except httpx.HTTPError as exc:
-        raise HTTPException(400, f"Impossible de joindre ce lien ({exc.__class__.__name__}).")
+        raise HTTPException(400, f"Impossible de joindre ce lien ({exc.__class__.__name__})")
     ctype = (headers.get("content-type") or "").split(";")[0].strip().lower()
     try:
         size = int(headers.get("content-length") or 0)
@@ -334,7 +349,7 @@ _ANSI_RE = re.compile(r"\x1b\[[0-9;]*m")
 
 
 def friendly_ytdlp_error(exc: Exception) -> str:
-    """Traduit les erreurs techniques de yt-dlp en messages clairs en français."""
+    """Traduit les erreurs techniques de yt-dlp en messages clairs en français"""
     raw = _ANSI_RE.sub("", str(exc))
     low = raw.lower()
     print(f"[yt-dlp {yt_dlp.version.__version__}] erreur brute : {raw[:600]}")
@@ -342,30 +357,30 @@ def friendly_ytdlp_error(exc: Exception) -> str:
             or "not a bot" in low or "sign in to confirm" in low):
         # Message public (visiteurs) ; le détail pour l'administrateur est dans les logs.
         print("[nsc] YouTube refuse ce serveur (adresse de datacenter probable). "
-              "Solution fiable : proxy résidentiel via YTDLP_PROXY.")
-        return ("Le téléchargement depuis YouTube est momentanément indisponible sur ce serveur. "
-                "Vous pouvez toujours convertir un fichier vidéo en MP3 avec l'onglet « Convertir en MP3 ».")
+              "Solution fiable : proxy résidentiel via YTDLP_PROXY")
+        return ("Le téléchargement depuis YouTube est momentanément indisponible sur ce serveur, "
+                "mais vous pouvez toujours convertir un fichier vidéo en MP3 avec l'onglet « Convertir en MP3 »")
     if "private video" in low:
-        return "Cette vidéo est privée : elle ne peut pas être téléchargée."
+        return "Cette vidéo est privée : elle ne peut pas être téléchargée"
     if "members-only" in low or "join this channel" in low:
-        return "Cette vidéo est réservée aux membres de la chaîne."
+        return "Cette vidéo est réservée aux membres de la chaîne"
     if "age" in low and ("restricted" in low or "confirm your age" in low):
-        return "Cette vidéo est soumise à une restriction d'âge et nécessite une connexion."
+        return "Cette vidéo est soumise à une restriction d'âge et nécessite une connexion"
     if "live event" in low or "is live" in low or "premieres in" in low:
-        return "Les directs et les premières à venir ne sont pas pris en charge."
+        return "Les directs et les premières à venir ne sont pas pris en charge"
     if "copyright" in low or "blocked it" in low or "country" in low:
-        return "Cette vidéo est bloquée (droits d'auteur ou restriction géographique)."
+        return "Cette vidéo est bloquée (droits d'auteur ou restriction géographique)"
     if "this video is not available" in low or "video unavailable" in low:
         return ("Cette vidéo n'est pas accessible depuis le serveur : elle est supprimée, "
-                "restreinte, ou YouTube bloque ce serveur. Essayez une autre vidéo.")
+                "restreinte, ou YouTube bloque ce serveur, essayez une autre vidéo")
     if "http error 403" in low or "http error 429" in low:
-        return "YouTube a temporairement refusé la requête. Réessayez dans quelques minutes."
+        return "YouTube a temporairement refusé la requête, réessayez dans quelques minutes"
     if "requested format is not available" in low:
-        return "Cette qualité n'est pas disponible pour cette vidéo. Choisissez « Meilleure qualité »."
+        return "Cette qualité n'est pas disponible pour cette vidéo, choisissez « Meilleure qualité »"
     if "unsupported url" in low:
-        return "Ce lien n'est pas pris en charge. Collez l'adresse d'une vidéo."
+        return "Ce lien n'est pas pris en charge, collez l'adresse d'une vidéo"
     if "larger than max-filesize" in low or "max-filesize" in low:
-        return "La vidéo dépasse la taille maximale autorisée."
+        return "La vidéo dépasse la taille maximale autorisée"
     return "Le téléchargement a échoué : " + raw.replace("ERROR: ", "")[:300]
 
 
@@ -379,7 +394,7 @@ def _js_runtimes() -> dict:
 
 
 def base_ydl_opts(folder: Path | None = None) -> dict:
-    """Options communes yt-dlp (aperçu et téléchargement)."""
+    """Options communes yt-dlp (aperçu et téléchargement)"""
     opts: dict = {
         "quiet": True,
         "no_warnings": True,
@@ -463,7 +478,7 @@ def run_youtube(job: dict, url: str, quality: str) -> None:
             ]
             if not candidates:
                 raise RuntimeError(
-                    "Aucun fichier produit. La vidéo dépasse peut-être la taille maximale autorisée."
+                    "Aucun fichier produit, la vidéo dépasse peut-être la taille maximale autorisée"
                 )
             finish(job, max(candidates, key=lambda p: p.stat().st_size))
         except Exception as exc:
@@ -483,7 +498,7 @@ def fetch_preview(url: str) -> dict:
         if opts.get("cookiefile"):
             Path(opts["cookiefile"]).unlink(missing_ok=True)
     if not info:
-        raise RuntimeError("Aucune information trouvée.")
+        raise RuntimeError("Aucune information trouvée")
     return {
         "title": (info.get("title") or "Vidéo")[:200],
         "uploader": (info.get("uploader") or info.get("channel") or "")[:120],
@@ -512,12 +527,12 @@ def _probe_duration(path: Path) -> float:
 def _ffmpeg_mp3(job: dict, input_path: Path, output: Path, q: int,
                 start: float | None = None, end: float | None = None,
                 base: int = 5, span: int = 93) -> None:
-    """Convertit en MP3 (avec découpe facultative) en mettant à jour la progression."""
+    """Convertit en MP3 (avec découpe facultative) en mettant à jour la progression"""
     q = max(0, min(9, int(q)))
     total = _probe_duration(input_path)
     length = (end - (start or 0)) if end is not None else None
     if length is not None and length <= 0:
-        raise RuntimeError("La fin doit être située après le début.")
+        raise RuntimeError("La fin doit être située après le début")
     play = max(0.0, total - (start or 0)) if total else 0.0
     if length is not None:
         play = min(play, length) if play else length
@@ -546,7 +561,7 @@ def _ffmpeg_mp3(job: dict, input_path: Path, output: Path, q: int,
         stderr = proc.stderr.read() if proc.stderr else ""
         raise RuntimeError((stderr or "Erreur FFmpeg")[-700:])
     if not output.exists() or output.stat().st_size == 0:
-        raise RuntimeError("FFmpeg n'a produit aucun fichier. Le fichier est peut-être sans piste audio.")
+        raise RuntimeError("FFmpeg n'a produit aucun fichier, le fichier est peut-être sans piste audio")
 
 
 def run_mp3(job: dict, input_path: Path, quality: int,
@@ -563,7 +578,7 @@ def run_mp3(job: dict, input_path: Path, quality: int,
             _ffmpeg_mp3(job, input_path, output, quality, start, end)
             finish(job, output)
         except subprocess.TimeoutExpired:
-            fail(job, RuntimeError("La conversion a dépassé la durée maximale autorisée."))
+            fail(job, RuntimeError("La conversion a dépassé la durée maximale autorisée"))
         except Exception as exc:
             fail(job, exc)
         finally:
@@ -574,7 +589,7 @@ def run_mp3(job: dict, input_path: Path, quality: int,
 
 
 def run_direct(job: dict, url: str, quality: str) -> None:
-    """Télécharge un fichier média depuis un lien direct (sans yt-dlp), puis le convertit en MP3 si demandé."""
+    """Télécharge un fichier média depuis un lien direct (sans yt-dlp), puis le convertit en MP3 si demandé"""
     to_mp3 = quality == "mp3"
     dl_span = 55 if to_mp3 else 95
     with semaphore:
@@ -597,28 +612,28 @@ def run_direct(job: dict, url: str, quality: str) -> None:
                         if r.status_code in (301, 302, 303, 307, 308):
                             loc = r.headers.get("location")
                             if not loc:
-                                raise RuntimeError("Redirection invalide.")
+                                raise RuntimeError("Redirection invalide")
                             current = str(httpx.URL(current).join(loc))
                             continue
                         if r.status_code >= 400:
-                            raise RuntimeError(f"Le serveur distant a refusé la requête (code {r.status_code}).")
+                            raise RuntimeError(f"Le serveur distant a refusé la requête (code {r.status_code})")
                         ctype = (r.headers.get("content-type") or "").split(";")[0].strip().lower()
                         name = _direct_filename(r.headers.get("content-disposition"), current, ctype)
                         if Path(name).suffix.lower() not in DIRECT_EXTENSIONS:
-                            raise RuntimeError("Ce lien ne mène pas à un fichier vidéo ou audio pris en charge.")
+                            raise RuntimeError("Ce lien ne mène pas à un fichier vidéo ou audio pris en charge")
                         try:
                             total = int(r.headers.get("content-length") or 0)
                         except ValueError:
                             total = 0
                         if total and total > MAX_VIDEO_BYTES:
-                            raise RuntimeError("Le fichier dépasse la taille maximale autorisée.")
+                            raise RuntimeError("Le fichier dépasse la taille maximale autorisée")
                         path = folder / name
                         done, last_log = 0, 0.0
                         with path.open("wb") as out:
                             for chunk in r.iter_bytes(256 * 1024):
                                 done += len(chunk)
                                 if done > MAX_VIDEO_BYTES:
-                                    raise RuntimeError("Le fichier dépasse la taille maximale autorisée.")
+                                    raise RuntimeError("Le fichier dépasse la taille maximale autorisée")
                                 out.write(chunk)
                                 if total:
                                     job["progress"] = max(job["progress"], 2 + int(done / total * (dl_span - 2)))
@@ -628,9 +643,9 @@ def run_direct(job: dict, url: str, quality: str) -> None:
                                     log_job(job)
                         break
                 else:
-                    raise RuntimeError("Trop de redirections.")
+                    raise RuntimeError("Trop de redirections")
             if path is None or not path.exists() or path.stat().st_size == 0:
-                raise RuntimeError("Aucun fichier reçu.")
+                raise RuntimeError("Aucun fichier reçu")
             job["source_name"] = path.name[:200]
             if to_mp3 and path.suffix.lower() != ".mp3":
                 output = path.with_name(f"{path.stem}.mp3")
@@ -641,15 +656,15 @@ def run_direct(job: dict, url: str, quality: str) -> None:
                 path = output
             finish(job, path)
         except subprocess.TimeoutExpired:
-            fail(job, RuntimeError("La conversion a dépassé la durée maximale autorisée."))
+            fail(job, RuntimeError("La conversion a dépassé la durée maximale autorisée"))
         except HTTPException as exc:
             fail(job, RuntimeError(str(exc.detail)), str(exc.detail))
         except RuntimeError as exc:
             fail(job, exc)
         except httpx.HTTPError as exc:
-            fail(job, exc, f"Impossible de télécharger ce fichier ({exc.__class__.__name__}).")
+            fail(job, exc, f"Impossible de télécharger ce fichier ({exc.__class__.__name__})")
         except Exception as exc:
-            fail(job, exc, "Le téléchargement a échoué. Vérifiez le lien et réessayez.")
+            fail(job, exc, "Le téléchargement a échoué, vérifiez le lien et réessayez")
 
 
 # ---------- Nettoyage périodique ----------
@@ -740,6 +755,7 @@ def public_config():
         "max_upload_mb": MAX_UPLOAD_MB,
         "allowed_extensions": sorted(ALLOWED_EXTENSIONS),
         "max_video_mb": MAX_VIDEO_BYTES // (1024 * 1024),
+        "youtube_enabled": YOUTUBE_ENABLED,
     }
 
 
@@ -749,7 +765,7 @@ async def admin_login(request: Request):
     body = await request.json()
     password = str(body.get("password", ""))
     if not secrets.compare_digest(password, ADMIN_PASSWORD):
-        raise HTTPException(401, "Mot de passe incorrect.")
+        raise HTTPException(401, "Mot de passe incorrect")
     token = serializer.dumps({"role": "admin"})
     response = JSONResponse({"ok": True})
     response.set_cookie(
@@ -804,7 +820,9 @@ def admin_jobs(request: Request, q: str = "", status: str = "", kind: str = ""):
 async def preview_video(request: Request):
     rate_limit(request, limit=30, bucket=":preview")
     body = await request.json()
-    info = await probe_url(str(body.get("url", "")).strip())
+    raw = str(body.get("url", "")).strip()
+    refuse_youtube_if_disabled(raw)
+    info = await probe_url(raw)
     if info["direct"]:
         return {
             "kind": "direct", "title": info["name"],
@@ -825,8 +843,11 @@ async def download_video(request: Request, background: BackgroundTasks):
     body = await request.json()
     quality = str(body.get("quality", "best"))
     if quality not in QUALITIES:
-        raise HTTPException(400, "Qualité invalide.")
-    info = await probe_url(str(body.get("url", "")).strip())
+        raise HTTPException(400, "Qualité invalide")
+    raw = str(body.get("url", "")).strip()
+    refuse_youtube_if_disabled(raw)
+    info = await probe_url(raw)
+    refuse_youtube_if_disabled(info["final"])
     jid = str(uuid.uuid4())
     job = {
         "id": jid, "kind": "mp3" if quality == "mp3" else "video",
@@ -856,11 +877,11 @@ async def convert_video(
     suffix = Path(file.filename or "").suffix.lower()
     if suffix not in ALLOWED_EXTENSIONS:
         raise HTTPException(
-            400, "Format non pris en charge. Formats : MP4, MKV, AVI, MOV, WEBM."
+            400, "Format non pris en charge, formats acceptés : MP4, MKV, AVI, MOV, WEBM"
         )
     t_start, t_end = parse_time(start), parse_time(end)
     if t_end is not None and t_end <= (t_start or 0):
-        raise HTTPException(400, "La fin doit être située après le début.")
+        raise HTTPException(400, "La fin doit être située après le début")
     jid = str(uuid.uuid4())
     folder = DATA / jid
     folder.mkdir(parents=True, exist_ok=True)
@@ -871,10 +892,10 @@ async def convert_video(
             while chunk := await file.read(1024 * 1024):
                 size += len(chunk)
                 if size > MAX_UPLOAD_BYTES:
-                    raise HTTPException(413, f"Fichier trop volumineux (maximum {MAX_UPLOAD_MB} Mo).")
+                    raise HTTPException(413, f"Fichier trop volumineux (maximum {MAX_UPLOAD_MB} Mo)")
                 out.write(chunk)
         if size == 0:
-            raise HTTPException(400, "Fichier vide.")
+            raise HTTPException(400, "Fichier vide")
     except Exception:
         shutil.rmtree(folder, ignore_errors=True)
         raise
@@ -904,7 +925,7 @@ def job_status(job_id: str):
                     return rows[0]
             except Exception:
                 pass
-        raise HTTPException(404, "Traitement introuvable ou serveur redémarré.")
+        raise HTTPException(404, "Traitement introuvable ou serveur redémarré")
     return {k: v for k, v in job.items() if k not in {"storage_path"}}
 
 
@@ -920,7 +941,7 @@ def job_download(job_id: str):
         except Exception:
             row = None
     if not row or row.get("status") != "completed":
-        raise HTTPException(404, "Fichier non disponible.")
+        raise HTTPException(404, "Fichier non disponible")
     name = row.get("filename")
     # 1) Fichier présent sur le disque : envoyé directement en pièce jointe.
     if name:
@@ -937,4 +958,4 @@ def job_download(job_id: str):
                 return RedirectResponse(url)
         except Exception as exc:
             print("Supabase signed url error:", str(exc)[:300])
-    raise HTTPException(404, "Fichier expiré. Relancez le traitement.")
+    raise HTTPException(404, "Fichier expiré, relancez le traitement")

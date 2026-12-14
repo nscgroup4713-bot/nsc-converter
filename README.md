@@ -7,13 +7,20 @@ Stack : **FastAPI · yt-dlp · FFmpeg · Deno · Supabase · Docker · Render**.
 
 ## Fonctionnalités
 
-- **Téléchargement vidéo** (yt-dlp) : aperçu automatique du lien (titre, miniature, durée), qualités best / 1080 / 720 / 480, **audio MP3 direct** ou audio d'origine, pas de playlist, 1 Go max.
-- **Conversion vidéo → MP3** (FFmpeg) : MP4, MKV, AVI, MOV, WEBM, 500 Mo max, glisser-déposer, progression réelle.
+- **Conversion vidéo vers MP3** (FFmpeg) : MP4, MKV, AVI, MOV, WEBM, 500 Mo max par fichier, **jusqu'à 10 fichiers à la fois**, glisser-déposer, qualité réglable (65 à 245 kb/s), **découpe facultative** début/fin, progression réelle par fichier.
+- **Téléchargement depuis un lien** : lien direct vers un fichier vidéo ou audio (téléchargé tel quel ou converti en MP3), ou page vidéo compatible via yt-dlp. Aperçu automatique du lien (nom, taille).
+- **Téléchargement direct** : le bouton enregistre le fichier sur l'appareil, sans ouvrir de nouvelle page.
 - **Administration** : statistiques, historique avec messages d'erreur, filtres, état du serveur (version yt-dlp, moteur JavaScript, cookies).
-- **Sécurité** : rate limiting, anti-SSRF, cookies httpOnly, secret de session obligatoire, nettoyage périodique.
-- **Interface** aux couleurs du brand kit (bleu nuit, bleu tech, rouge vidéo, orange accent), responsive et accessible.
+- **Sécurité** : rate limiting, anti-SSRF (revérifié à chaque redirection), cookies httpOnly, secret de session obligatoire, nettoyage périodique.
+- **Interface** aux couleurs du brand kit, responsive et accessible.
 
-## Pourquoi « This video is not available » ?
+## YouTube : désactivé par défaut
+
+Les liens YouTube affichent un encart d'explication (pourquoi, et quelles alternatives) au lieu de lancer un téléchargement. Pour les réactiver, définissez `YOUTUBE_ENABLED=1` sur Render, de préférence avec `YTDLP_PROXY`.
+
+## Sites vidéo qui bloquent les serveurs
+
+Certaines plateformes refusent les adresses de serveurs hébergés. Les liens directs et la conversion de fichiers ne sont pas concernés. Pour ces plateformes :
 
 YouTube change régulièrement son fonctionnement. Il faut :
 

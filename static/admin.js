@@ -65,7 +65,7 @@ function render() {
       <td><span class="status ${escapeHtml(x.status)}">${escapeHtml(LABELS[x.status] || x.status)}</span></td>
       <td>${Number(x.progress || 0)} %</td>
       <td>${x.created_at ? new Date(x.created_at).toLocaleString("fr-FR") : "—"}</td>
-    </tr>`).join("") || '<tr><td colspan="5">Aucun traitement enregistré.</td></tr>';
+    </tr>`).join("") || '<tr><td colspan="5">Aucun traitement enregistré</td></tr>';
 }
 
 $("#login-form").addEventListener("submit", async e => {

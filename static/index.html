@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="theme-color" content="#0B1F44">
 <title>NSC Converter | Téléchargez, convertissez, profitez</title>
-<meta name="description" content="NSC Converter : convertissez vos vidéos en MP3 ou téléchargez un fichier depuis un lien direct, sans inscription.">
+<meta name="description" content="NSC Converter : convertissez vos vidéos en MP3 ou téléchargez un fichier depuis un lien direct, sans inscription">
 <link rel="icon" type="image/svg+xml" href="/static/brand/favicon.svg">
 <link rel="apple-touch-icon" href="/static/brand/app-icon.svg">
 <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -28,7 +28,7 @@
     <div>
       <p class="eyebrow">Convertisseur multimédia en ligne</p>
       <h1>Téléchargez <svg class="sep" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5 7 7-7 7" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/></svg><span class="accent">Convertissez</span> <svg class="sep" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5 7 7-7 7" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/></svg>Profitez</h1>
-      <p class="lead">Transformez vos vidéos en MP3 ou téléchargez un fichier depuis un lien direct, sans inscription.</p>
+      <p class="lead">Transformez vos vidéos en MP3 ou téléchargez un fichier depuis un lien direct, sans inscription</p>
       <ul class="chips" aria-label="Points forts">
         <li>Sans inscription</li><li>Plusieurs fichiers à la fois</li><li>Lien direct</li>
       </ul>
@@ -52,7 +52,7 @@
   <section class="card" id="file-panel" role="tabpanel" aria-labelledby="tab-file">
     <header class="card-head">
       <span class="badge badge-blue" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M9 18V6l11-2v12" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/><circle cx="6" cy="18" r="3" fill="currentColor"/><circle cx="17" cy="16" r="3" fill="currentColor"/></svg></span>
-      <div><h2>Convertir des vidéos en MP3</h2><p>Ajoutez un ou plusieurs fichiers vidéo et récupérez uniquement le son.</p></div>
+      <div><h2>Convertir des vidéos en MP3</h2><p>Ajoutez un ou plusieurs fichiers vidéo et récupérez uniquement le son</p></div>
     </header>
     <form id="audio-form" novalidate>
       <label for="video-file">Vos fichiers vidéo</label>
@@ -60,7 +60,7 @@
         <input id="video-file" type="file" multiple accept=".mp4,.mkv,.avi,.mov,.webm,video/*">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 16V4m0 0-4 4m4-4 4 4M4 15v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>
         <span id="drop-title"><b>Choisissez des fichiers</b> ou glissez-les ici</span>
-        <small>MP4, MKV, AVI, MOV, WEBM. <span id="max-upload">500</span> Mo maximum par fichier, 10 fichiers à la fois.</small>
+        <small>MP4, MKV, AVI, MOV, WEBM, <span id="max-upload">500</span> Mo maximum par fichier, 10 fichiers à la fois</small>
       </label>
       <p id="file-error" class="inline-error hidden" role="alert"></p>
       <ul id="file-list" class="file-list hidden" aria-label="Fichiers sélectionnés"></ul>
@@ -80,7 +80,7 @@
           <div><label for="trim-start">Début</label><input id="trim-start" type="text" inputmode="decimal" placeholder="0:00" autocomplete="off"></div>
           <div><label for="trim-end">Fin</label><input id="trim-end" type="text" inputmode="decimal" placeholder="ex. 2:30" autocomplete="off"></div>
         </div>
-        <p class="hint">Format minutes:secondes. Laissez vide pour garder le début ou la fin d'origine.</p>
+        <p class="hint">Format minutes:secondes, laissez vide pour garder le début ou la fin d'origine</p>
       </details>
       <button class="primary" type="submit" id="audio-submit">Convertir en MP3</button>
     </form>
@@ -89,13 +89,27 @@
   <section class="card hidden" id="link-panel" role="tabpanel" aria-labelledby="tab-link">
     <header class="card-head">
       <span class="badge badge-red" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 3v12m0 0-5-5m5 5 5-5M5 20h14" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
-      <div><h2>Télécharger depuis un lien</h2><p>Collez un lien direct vers un fichier vidéo ou audio, ou l'adresse d'une page vidéo compatible.</p></div>
+      <div><h2>Télécharger depuis un lien</h2><p>Collez un lien direct vers un fichier vidéo ou audio, ou l'adresse d'une page vidéo compatible</p></div>
     </header>
     <form id="video-form" novalidate>
       <label for="video-url">Adresse du lien</label>
       <div class="url-row">
         <input id="video-url" type="url" inputmode="url" autocomplete="off" placeholder="https://exemple.com/video.mp4" required>
         <button type="button" class="ghost" id="paste-btn">Coller</button>
+      </div>
+      <div id="yt-notice" class="info-card hidden" role="note" aria-live="polite">
+        <div class="info-head">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10" fill="none" stroke="currentColor" stroke-width="2"/><path d="M12 11v6m0-10v.01" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/></svg>
+          <b>Les liens YouTube ne sont pas pris en charge sur ce site</b>
+        </div>
+        <p><b>Pourquoi ?</b> YouTube bloque les téléchargements automatiques faits depuis des serveurs, et ses conditions d'utilisation n'autorisent le téléchargement de ses vidéos que par ses propres outils</p>
+        <p><b>Ce que vous pouvez faire</b></p>
+        <ul>
+          <li>Utiliser les options officielles de YouTube, comme le téléchargement hors connexion de YouTube Premium dans l'application</li>
+          <li>Si vous êtes l'auteur de la vidéo, la télécharger depuis YouTube Studio puis la convertir en MP3 ici</li>
+          <li>Coller ici un lien direct vers un fichier vidéo ou audio</li>
+        </ul>
+        <button type="button" class="ghost sm" id="goto-file">Convertir un fichier en MP3</button>
       </div>
       <div id="preview" class="preview hidden" aria-live="polite">
         <div class="thumb"><img id="preview-thumb" alt="" referrerpolicy="no-referrer"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8l-5-5ZM14 3v5h5" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></svg></div>
@@ -112,7 +126,7 @@
         <option value="480">Vidéo jusqu'à 480p (plus léger)</option>
         <option value="audio">Audio d'origine (M4A ou WebM)</option>
       </select>
-      <p id="quality-hint" class="hint hidden">Lien direct détecté : le fichier est téléchargé tel quel. Choisissez « Audio MP3 uniquement » pour n'en garder que le son.</p>
+      <p id="quality-hint" class="hint hidden">Lien direct détecté : le fichier est téléchargé tel quel, choisissez « Audio MP3 uniquement » pour n'en garder que le son</p>
       <button class="primary" type="submit" id="video-submit">Télécharger</button>
     </form>
   </section>
@@ -128,22 +142,22 @@
   <section class="steps" id="comment" aria-labelledby="steps-title">
     <h2 id="steps-title">Comment ça marche</h2>
     <ol>
-      <li><span class="num">1</span><div><b>Ajoutez vos fichiers</b><p>Une ou plusieurs vidéos de votre appareil, ou un lien direct.</p></div></li>
-      <li><span class="num">2</span><div><b>Lancez la conversion</b><p>Chaque fichier a sa propre barre de progression, sans rien installer.</p></div></li>
-      <li><span class="num">3</span><div><b>Téléchargez vos MP3</b><p>Un clic enregistre le fichier directement sur votre appareil.</p></div></li>
+      <li><span class="num">1</span><div><b>Ajoutez vos fichiers</b><p>Une ou plusieurs vidéos de votre appareil, ou un lien direct</p></div></li>
+      <li><span class="num">2</span><div><b>Lancez la conversion</b><p>Chaque fichier a sa propre barre de progression, sans rien installer</p></div></li>
+      <li><span class="num">3</span><div><b>Téléchargez vos MP3</b><p>Un clic enregistre le fichier directement sur votre appareil</p></div></li>
     </ol>
   </section>
 
   <aside class="notice" role="note">
     <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10" fill="none" stroke="currentColor" stroke-width="2"/><path d="M12 11v6m0-10v.01" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/></svg>
-    <p><b>Utilisation responsable.</b> Téléchargez uniquement des contenus dont vous détenez les droits ou pour lesquels vous avez une autorisation, et respectez les conditions d'utilisation des plateformes.</p>
+    <p><b>Utilisation responsable :</b> Téléchargez uniquement des contenus dont vous détenez les droits ou pour lesquels vous avez une autorisation, et respectez les conditions d'utilisation des plateformes</p>
   </aside>
 </main>
 
 <footer class="foot">
   <div class="foot-in">
     <img src="/static/brand/logo-horizontal-dark.svg" alt="NSC Converter" height="44">
-    <p>© <span id="year"></span> NSC Converter. Développé par <b>NSC GROUP</b></p>
+    <p>© <span id="year"></span> NSC Converter | Développé par <b>NSC GROUP</b></p>
   </div>
 </footer>
 <script src="/static/app.js"></script>

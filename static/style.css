@@ -231,3 +231,12 @@ tr:last-child td{border-bottom:0}
   .job-actions .primary{flex:1}
   .row2{grid-template-columns:1fr}
 }
+
+/* Encart d'information (YouTube non pris en charge) */
+.info-card{background:#EEF4FF;border:1px solid #B9D0F7;border-radius:12px;padding:16px;color:var(--navy);display:grid;gap:8px}
+.info-head{display:flex;gap:10px;align-items:center}
+.info-head svg{width:22px;height:22px;flex:none;color:var(--blue)}
+.info-head b{font:700 15px var(--font-title)}
+.info-card p{margin:0;font-size:14px;color:var(--text)}
+.info-card ul{margin:0;padding-left:20px;font-size:14px;color:var(--text);display:grid;gap:4px}
+.info-card .ghost{justify-self:start;margin-top:4px}

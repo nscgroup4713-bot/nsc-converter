@@ -1,5 +1,6 @@
 const $ = s => document.querySelector(s);
 let MAX_UPLOAD_MB = 500;
+let YOUTUBE_ENABLED = false;
 const MAX_FILES = 10;
 let previewTimer = null, previewSeq = 0, lastPreviewTitle = "";
 let chosenFiles = [];
@@ -42,6 +43,7 @@ function recall(k) { try { return localStorage.getItem(k); } catch (_) { return 
     if (r.ok) {
       const c = await r.json();
       MAX_UPLOAD_MB = c.max_upload_mb || MAX_UPLOAD_MB;
+      YOUTUBE_ENABLED = !!c.youtube_enabled;
       $("#max-upload").textContent = MAX_UPLOAD_MB;
     }
   } catch (_) {}
@@ -117,7 +119,7 @@ function addJob(title, message) {
       this.finished = true; active.delete(this);
       li.classList.add("is-error");
       q(".state").className = "state error"; q(".state").innerHTML = ICON_ALERT;
-      this.message(msg || "Une erreur est survenue.");
+      this.message(msg || "Une erreur est survenue");
       this.progress(0, STATE_LABELS.failed);
     },
   };
@@ -143,10 +145,10 @@ async function pollOne(c) {
     if (j.status === "completed") { c.done(c.serverId, j); return; }
     if (j.status === "failed") { c.fail(j.error); return; }
     c.progress(Number(j.progress || 0), STATE_LABELS[j.status] || j.status);
-    c.message(j.status === "queued" ? "En attente de traitement…" : "Traitement en cours, ne fermez pas cette page.");
-    if (++c.ticks > 900) c.fail("Le traitement prend trop de temps. Réessayez avec un fichier plus court.");
+    c.message(j.status === "queued" ? "En attente de traitement…" : "Traitement en cours, ne fermez pas cette page");
+    if (++c.ticks > 900) c.fail("Le traitement prend trop de temps, réessayez avec un fichier plus court");
   } catch (_) {
-    if (++c.errors >= 4) c.fail("Suivi interrompu. Vérifiez votre connexion puis réessayez.");
+    if (++c.errors >= 4) c.fail("Suivi interrompu, vérifiez votre connexion puis réessayez");
   }
 }
 async function pollAll() {
@@ -184,13 +186,13 @@ function renderFiles() {
 function addFiles(fileList) {
   const problems = [];
   for (const f of fileList) {
-    if (chosenFiles.length >= MAX_FILES) { problems.push(`Maximum ${MAX_FILES} fichiers à la fois.`); break; }
-    if (!EXT_OK.test(f.name)) { problems.push(`${f.name} : format non pris en charge.`); continue; }
-    if (f.size > MAX_UPLOAD_MB * 1024 * 1024) { problems.push(`${f.name} : dépasse ${MAX_UPLOAD_MB} Mo (${fmtSize(f.size)}).`); continue; }
+    if (chosenFiles.length >= MAX_FILES) { problems.push(`Maximum ${MAX_FILES} fichiers à la fois`); break; }
+    if (!EXT_OK.test(f.name)) { problems.push(`${f.name} : format non pris en charge`); continue; }
+    if (f.size > MAX_UPLOAD_MB * 1024 * 1024) { problems.push(`${f.name} : dépasse ${MAX_UPLOAD_MB} Mo (${fmtSize(f.size)})`); continue; }
     if (chosenFiles.some(c => c.name === f.name && c.size === f.size)) continue;
     chosenFiles.push(f);
   }
-  showFileError(problems.join(" "));
+  showFileError(problems.join(" | "));
   renderFiles();
 }
 fileInput.addEventListener("change", () => { addFiles(fileInput.files); fileInput.value = ""; });
@@ -209,14 +211,14 @@ function upload(url, formData, onProgress) {
       try { data = JSON.parse(xhr.responseText); } catch (_) {}
       xhr.status >= 200 && xhr.status < 300 ? resolve(data) : reject(new Error(data.detail || `Erreur ${xhr.status}`));
     };
-    xhr.onerror = () => reject(new Error("Connexion perdue pendant l'envoi."));
+    xhr.onerror = () => reject(new Error("Connexion perdue pendant l'envoi"));
     xhr.send(formData);
   });
 }
 
 $("#audio-form").addEventListener("submit", async e => {
   e.preventDefault();
-  if (!chosenFiles.length) { showFileError("Choisissez d'abord au moins une vidéo à convertir."); return; }
+  if (!chosenFiles.length) { showFileError("Choisissez d'abord au moins une vidéo à convertir"); return; }
   showFileError("");
   const btn = $("#audio-submit");
   const files = [...chosenFiles];
@@ -249,7 +251,16 @@ $("#audio-form").addEventListener("submit", async e => {
 // ---------- Depuis un lien ----------
 const urlInput = $("#video-url");
 function looksLikeUrl(v) { return /^https?:\/\/\S+\.\S+/i.test(v.trim()); }
+function isYoutube(v) {
+  try {
+    const h = new URL(v.trim()).hostname.toLowerCase();
+    return ["youtube.com", "youtu.be", "youtube-nocookie.com"].some(d => h === d || h.endsWith("." + d));
+  } catch (_) { return false; }
+}
+function youtubeBlocked(v) { return !YOUTUBE_ENABLED && isYoutube(v); }
+$("#goto-file").addEventListener("click", () => selectTab(tabs.find(t => t.dataset.tab === "file"), true));
 function clearPreview() {
+  $("#yt-notice").classList.add("hidden");
   $("#preview").classList.add("hidden");
   $("#preview").classList.remove("loading");
   $("#preview-error").classList.add("hidden");
@@ -259,6 +270,7 @@ function clearPreview() {
 async function loadPreview() {
   const url = urlInput.value.trim();
   if (!looksLikeUrl(url)) { clearPreview(); return; }
+  if (youtubeBlocked(url)) { $("#yt-notice").classList.remove("hidden"); return; }
   const seq = ++previewSeq;
   $("#preview-error").classList.add("hidden");
   $("#preview").classList.remove("hidden");
@@ -310,6 +322,11 @@ $("#video-form").addEventListener("submit", async e => {
     $("#preview-error").textContent = "Collez un lien complet commençant par https://";
     $("#preview-error").classList.remove("hidden");
     urlInput.focus();
+    return;
+  }
+  if (youtubeBlocked(url)) {
+    $("#yt-notice").classList.remove("hidden");
+    $("#yt-notice").scrollIntoView({ behavior: "smooth", block: "nearest" });
     return;
   }
   btn.disabled = true;
