@@ -34,6 +34,17 @@ MAX_UPLOAD_MB = int(os.getenv("MAX_UPLOAD_MB", "500"))
 MAX_UPLOAD_BYTES = MAX_UPLOAD_MB * 1024 * 1024
 MAX_VIDEO_BYTES = int(os.getenv("MAX_VIDEO_BYTES", str(1024 * 1024 * 1024)))  # 1 Go
 ALLOWED_EXTENSIONS = {".mp4", ".mkv", ".avi", ".mov", ".webm"}
+# Liens directs : fichiers vidéo ou audio téléchargés tels quels (ou convertis en MP3)
+DIRECT_EXTENSIONS = ALLOWED_EXTENSIONS | {".mp3", ".m4a", ".aac", ".wav", ".ogg", ".oga", ".flac", ".opus"}
+CONTENT_TYPE_EXT = {
+    "video/mp4": ".mp4", "video/webm": ".webm", "video/quicktime": ".mov",
+    "video/x-matroska": ".mkv", "video/x-msvideo": ".avi",
+    "audio/mpeg": ".mp3", "audio/mp4": ".m4a", "audio/x-m4a": ".m4a", "audio/aac": ".aac",
+    "audio/wav": ".wav", "audio/x-wav": ".wav", "audio/ogg": ".ogg", "audio/flac": ".flac",
+    "audio/webm": ".webm", "audio/opus": ".opus",
+}
+USER_AGENT = "Mozilla/5.0 (compatible; NSC-Converter/1.7; +https://nsc-converter.onrender.com)"
+MAX_BATCH_RATE = 30  # demandes par minute et par adresse (plusieurs fichiers à la fois)
 OUTPUT_BUCKET = os.getenv("SUPABASE_STORAGE_BUCKET", "nsc-converter")
 JOB_TTL_HOURS = int(os.getenv("JOB_TTL_HOURS", "6"))
 MAX_CONCURRENT_JOBS = int(os.getenv("MAX_CONCURRENT_JOBS", "2"))
@@ -239,6 +250,85 @@ async def check_public_url_final(url: str) -> str:
     return current
 
 
+# ---------- Liens directs et durées ----------
+def parse_time(value: str | None) -> float | None:
+    """Accepte « 90 », « 1:30 », « 01:02:03 » ou « 1:30.5 » ; retourne des secondes."""
+    v = (value or "").strip().replace(",", ".")
+    if not v:
+        return None
+    parts = v.split(":")
+    if len(parts) > 3:
+        raise HTTPException(400, "Durée invalide. Utilisez le format minutes:secondes, par exemple 1:30.")
+    try:
+        nums = [float(p) for p in parts]
+    except ValueError:
+        raise HTTPException(400, "Durée invalide. Utilisez le format minutes:secondes, par exemple 1:30.")
+    if any(n < 0 for n in nums):
+        raise HTTPException(400, "Durée invalide.")
+    total = 0.0
+    for n in nums:
+        total = total * 60 + n
+    return total
+
+
+def _direct_filename(content_disposition: str | None, url: str, ctype: str) -> str:
+    from urllib.parse import unquote
+    name = ""
+    if content_disposition:
+        m = re.search(r"filename\*=(?:UTF-8'')?([^;]+)", content_disposition, re.I) or \
+            re.search(r'filename="?([^";]+)"?', content_disposition, re.I)
+        if m:
+            name = unquote(m.group(1).strip().strip('"'))
+    if not name:
+        name = unquote(Path(urlparse(url).path).name)
+    name = _safe_name(name) if name else "fichier"
+    if Path(name).suffix.lower() not in DIRECT_EXTENSIONS:
+        ext = CONTENT_TYPE_EXT.get(ctype)
+        if ext:
+            name = f"{Path(name).stem or 'fichier'}{ext}"
+    return name
+
+
+async def probe_url(url: str) -> dict:
+    """Examine un lien sans le télécharger : lien direct vers un média ou page web ?
+    Chaque redirection est revérifiée (anti-SSRF)."""
+    check_public_url(url)
+    current = url
+    status, headers = 0, {}
+    try:
+        async with httpx.AsyncClient(
+            follow_redirects=False, timeout=8.0, headers={"User-Agent": USER_AGENT}
+        ) as client:
+            for _ in range(5):
+                r = await client.head(current)
+                status, headers = r.status_code, r.headers
+                if status in (400, 403, 405, 501):  # HEAD refusé : on lit seulement les en-têtes en GET
+                    async with client.stream("GET", current) as g:
+                        status, headers = g.status_code, g.headers
+                if status in (301, 302, 303, 307, 308):
+                    loc = headers.get("location")
+                    if not loc:
+                        break
+                    current = str(httpx.URL(current).join(loc))
+                    check_public_url(current)
+                    continue
+                break
+    except httpx.HTTPError as exc:
+        raise HTTPException(400, f"Impossible de joindre ce lien ({exc.__class__.__name__}).")
+    ctype = (headers.get("content-type") or "").split(";")[0].strip().lower()
+    try:
+        size = int(headers.get("content-length") or 0)
+    except ValueError:
+        size = 0
+    path_ext = Path(urlparse(current).path).suffix.lower()
+    is_media_type = ctype.startswith(("video/", "audio/")) and ctype != "video/mp2t" or ctype in {"application/octet-stream", "binary/octet-stream"} and path_ext in DIRECT_EXTENSIONS
+    direct = status < 400 and (is_media_type or (path_ext in DIRECT_EXTENSIONS and not ctype.startswith("text/")))
+    name = _direct_filename(headers.get("content-disposition"), current, ctype) if direct else ""
+    if direct and Path(name).suffix.lower() not in DIRECT_EXTENSIONS:
+        direct = False
+    return {"final": current, "direct": direct, "ctype": ctype, "size": size, "name": name}
+
+
 # ---------- yt-dlp ----------
 _ANSI_RE = re.compile(r"\x1b\[[0-9;]*m")
 
@@ -419,7 +509,48 @@ def _probe_duration(path: Path) -> float:
         return 0.0
 
 
-def run_mp3(job: dict, input_path: Path, quality: int) -> None:
+def _ffmpeg_mp3(job: dict, input_path: Path, output: Path, q: int,
+                start: float | None = None, end: float | None = None,
+                base: int = 5, span: int = 93) -> None:
+    """Convertit en MP3 (avec découpe facultative) en mettant à jour la progression."""
+    q = max(0, min(9, int(q)))
+    total = _probe_duration(input_path)
+    length = (end - (start or 0)) if end is not None else None
+    if length is not None and length <= 0:
+        raise RuntimeError("La fin doit être située après le début.")
+    play = max(0.0, total - (start or 0)) if total else 0.0
+    if length is not None:
+        play = min(play, length) if play else length
+    cmd = ["ffmpeg", "-nostdin", "-y"]
+    if start:
+        cmd += ["-ss", f"{start:.3f}"]
+    cmd += ["-i", str(input_path)]
+    if length is not None:
+        cmd += ["-t", f"{length:.3f}"]
+    cmd += ["-vn", "-codec:a", "libmp3lame", "-q:a", str(q),
+            "-progress", "pipe:1", "-loglevel", "error", str(output)]
+    proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    last_log = 0.0
+    assert proc.stdout is not None
+    for line in proc.stdout:
+        m = _OUT_RE.search(line)
+        if m and play > 0:
+            secs = int(m.group(1)) / 1_000_000
+            job["progress"] = min(base + span, base + int(secs / play * span))
+            t = time.time()
+            if t - last_log > 2:
+                last_log = t
+                log_job(job)
+    proc.wait(timeout=60 * 60)
+    if proc.returncode != 0:
+        stderr = proc.stderr.read() if proc.stderr else ""
+        raise RuntimeError((stderr or "Erreur FFmpeg")[-700:])
+    if not output.exists() or output.stat().st_size == 0:
+        raise RuntimeError("FFmpeg n'a produit aucun fichier. Le fichier est peut-être sans piste audio.")
+
+
+def run_mp3(job: dict, input_path: Path, quality: int,
+            start: float | None = None, end: float | None = None) -> None:
     with semaphore:
         stem = _safe_name(Path(job.get("source_name") or "audio").stem) or "audio"
         output = input_path.with_name(f"{stem}.mp3")
@@ -429,35 +560,7 @@ def run_mp3(job: dict, input_path: Path, quality: int) -> None:
             job["status"] = "processing"
             job["progress"] = 5
             log_job(job)
-            duration = _probe_duration(input_path)
-            q = max(0, min(9, int(quality)))
-            cmd = [
-                "ffmpeg", "-nostdin", "-y",
-                "-i", str(input_path),
-                "-vn", "-codec:a", "libmp3lame", "-q:a", str(q),
-                "-progress", "pipe:1", "-loglevel", "error",
-                str(output),
-            ]
-            proc = subprocess.Popen(
-                cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
-            )
-            last_log = 0.0
-            assert proc.stdout is not None
-            for line in proc.stdout:
-                m = _OUT_RE.search(line)
-                if m and duration > 0:
-                    secs = int(m.group(1)) / 1_000_000
-                    job["progress"] = min(98, 5 + int(secs / duration * 93))
-                    t = time.time()
-                    if t - last_log > 2:
-                        last_log = t
-                        log_job(job)
-            proc.wait(timeout=60 * 60)
-            if proc.returncode != 0:
-                stderr = proc.stderr.read() if proc.stderr else ""
-                raise RuntimeError((stderr or "Erreur FFmpeg")[-700:])
-            if not output.exists() or output.stat().st_size == 0:
-                raise RuntimeError("FFmpeg n'a produit aucun fichier.")
+            _ffmpeg_mp3(job, input_path, output, quality, start, end)
             finish(job, output)
         except subprocess.TimeoutExpired:
             fail(job, RuntimeError("La conversion a dépassé la durée maximale autorisée."))
@@ -468,6 +571,85 @@ def run_mp3(job: dict, input_path: Path, quality: int) -> None:
                 input_path.unlink(missing_ok=True)
             except Exception:
                 pass
+
+
+def run_direct(job: dict, url: str, quality: str) -> None:
+    """Télécharge un fichier média depuis un lien direct (sans yt-dlp), puis le convertit en MP3 si demandé."""
+    to_mp3 = quality == "mp3"
+    dl_span = 55 if to_mp3 else 95
+    with semaphore:
+        folder = DATA / job["id"]
+        folder.mkdir(parents=True, exist_ok=True)
+        try:
+            job["status"] = "processing"
+            job["progress"] = 2
+            log_job(job)
+            path: Path | None = None
+            current = url
+            with httpx.Client(
+                follow_redirects=False,
+                timeout=httpx.Timeout(30.0, read=60.0),
+                headers={"User-Agent": USER_AGENT},
+            ) as client:
+                for _ in range(5):
+                    check_public_url(current)
+                    with client.stream("GET", current) as r:
+                        if r.status_code in (301, 302, 303, 307, 308):
+                            loc = r.headers.get("location")
+                            if not loc:
+                                raise RuntimeError("Redirection invalide.")
+                            current = str(httpx.URL(current).join(loc))
+                            continue
+                        if r.status_code >= 400:
+                            raise RuntimeError(f"Le serveur distant a refusé la requête (code {r.status_code}).")
+                        ctype = (r.headers.get("content-type") or "").split(";")[0].strip().lower()
+                        name = _direct_filename(r.headers.get("content-disposition"), current, ctype)
+                        if Path(name).suffix.lower() not in DIRECT_EXTENSIONS:
+                            raise RuntimeError("Ce lien ne mène pas à un fichier vidéo ou audio pris en charge.")
+                        try:
+                            total = int(r.headers.get("content-length") or 0)
+                        except ValueError:
+                            total = 0
+                        if total and total > MAX_VIDEO_BYTES:
+                            raise RuntimeError("Le fichier dépasse la taille maximale autorisée.")
+                        path = folder / name
+                        done, last_log = 0, 0.0
+                        with path.open("wb") as out:
+                            for chunk in r.iter_bytes(256 * 1024):
+                                done += len(chunk)
+                                if done > MAX_VIDEO_BYTES:
+                                    raise RuntimeError("Le fichier dépasse la taille maximale autorisée.")
+                                out.write(chunk)
+                                if total:
+                                    job["progress"] = max(job["progress"], 2 + int(done / total * (dl_span - 2)))
+                                t = time.time()
+                                if t - last_log > 2:
+                                    last_log = t
+                                    log_job(job)
+                        break
+                else:
+                    raise RuntimeError("Trop de redirections.")
+            if path is None or not path.exists() or path.stat().st_size == 0:
+                raise RuntimeError("Aucun fichier reçu.")
+            job["source_name"] = path.name[:200]
+            if to_mp3 and path.suffix.lower() != ".mp3":
+                output = path.with_name(f"{path.stem}.mp3")
+                job["progress"] = max(job["progress"], dl_span)
+                log_job(job)
+                _ffmpeg_mp3(job, path, output, 2, base=dl_span, span=98 - dl_span)
+                path.unlink(missing_ok=True)
+                path = output
+            finish(job, path)
+        except subprocess.TimeoutExpired:
+            fail(job, RuntimeError("La conversion a dépassé la durée maximale autorisée."))
+        except HTTPException as exc:
+            fail(job, RuntimeError(str(exc.detail)), str(exc.detail))
+        except RuntimeError as exc:
+            fail(job, exc)
+        except httpx.HTTPError as exc:
+            fail(job, exc, f"Impossible de télécharger ce fichier ({exc.__class__.__name__}).")
+        except Exception as exc:
+            fail(job, exc, "Le téléchargement a échoué. Vérifiez le lien et réessayez.")
 
 
 # ---------- Nettoyage périodique ----------
@@ -620,34 +802,44 @@ def admin_jobs(request: Request, q: str = "", status: str = "", kind: str = ""):
 
 @app.post("/api/preview")
 async def preview_video(request: Request):
-    rate_limit(request, limit=20, bucket=":preview")
+    rate_limit(request, limit=30, bucket=":preview")
     body = await request.json()
-    safe_url = await check_public_url_final(str(body.get("url", "")).strip())
+    info = await probe_url(str(body.get("url", "")).strip())
+    if info["direct"]:
+        return {
+            "kind": "direct", "title": info["name"],
+            "uploader": urlparse(info["final"]).hostname or "",
+            "duration": None, "thumbnail": None, "size": info["size"],
+        }
     try:
-        return await asyncio.to_thread(fetch_preview, safe_url)
+        data = await asyncio.to_thread(fetch_preview, info["final"])
     except Exception as exc:
         raise HTTPException(400, friendly_ytdlp_error(exc))
+    data["kind"] = "page"
+    return data
 
 
 @app.post("/api/download")
 async def download_video(request: Request, background: BackgroundTasks):
-    rate_limit(request)
+    rate_limit(request, limit=MAX_BATCH_RATE)
     body = await request.json()
-    raw_url = str(body.get("url", "")).strip()
-    safe_url = await check_public_url_final(raw_url)
     quality = str(body.get("quality", "best"))
     if quality not in QUALITIES:
         raise HTTPException(400, "Qualité invalide.")
+    info = await probe_url(str(body.get("url", "")).strip())
     jid = str(uuid.uuid4())
     job = {
-        "id": jid, "kind": "video",
-        "source_name": urlparse(safe_url).hostname,
+        "id": jid, "kind": "mp3" if quality == "mp3" else "video",
+        "source_name": info["name"] if info["direct"] else urlparse(info["final"]).hostname,
         "status": "queued", "progress": 0, "created_at": now_iso(),
     }
     with jobs_lock:
         jobs[jid] = job
     log_job(job)
-    background.add_task(run_youtube, job, safe_url, quality)
+    if info["direct"]:
+        background.add_task(run_direct, job, info["final"], quality)
+    else:
+        background.add_task(run_youtube, job, info["final"], quality)
     return {"id": jid, "status": "queued"}
 
 
@@ -657,13 +849,18 @@ async def convert_video(
     background: BackgroundTasks,
     file: UploadFile = File(...),
     quality: int = Form(2),
+    start: str = Form(""),
+    end: str = Form(""),
 ):
-    rate_limit(request)
+    rate_limit(request, limit=MAX_BATCH_RATE)
     suffix = Path(file.filename or "").suffix.lower()
     if suffix not in ALLOWED_EXTENSIONS:
         raise HTTPException(
             400, "Format non pris en charge. Formats : MP4, MKV, AVI, MOV, WEBM."
         )
+    t_start, t_end = parse_time(start), parse_time(end)
+    if t_end is not None and t_end <= (t_start or 0):
+        raise HTTPException(400, "La fin doit être située après le début.")
     jid = str(uuid.uuid4())
     folder = DATA / jid
     folder.mkdir(parents=True, exist_ok=True)
@@ -691,7 +888,7 @@ async def convert_video(
     with jobs_lock:
         jobs[jid] = job
     log_job(job)
-    background.add_task(run_mp3, job, source, quality)
+    background.add_task(run_mp3, job, source, quality, t_start, t_end)
     return {"id": jid, "status": "queued"}
 
 

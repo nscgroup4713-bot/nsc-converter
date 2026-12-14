@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="theme-color" content="#0B1F44">
 <title>NSC Converter | Téléchargez, convertissez, profitez</title>
-<meta name="description" content="NSC Converter : téléchargez vos vidéos autorisées et convertissez-les en MP3, simplement et gratuitement.">
+<meta name="description" content="NSC Converter : convertissez vos vidéos en MP3 ou téléchargez un fichier depuis un lien direct, sans inscription.">
 <link rel="icon" type="image/svg+xml" href="/static/brand/favicon.svg">
 <link rel="apple-touch-icon" href="/static/brand/app-icon.svg">
 <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -28,9 +28,9 @@
     <div>
       <p class="eyebrow">Convertisseur multimédia en ligne</p>
       <h1>Téléchargez <svg class="sep" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5 7 7-7 7" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/></svg><span class="accent">Convertissez</span> <svg class="sep" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5 7 7-7 7" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/></svg>Profitez</h1>
-      <p class="lead">Récupérez les vidéos que vous avez le droit de télécharger ou transformez vos fichiers vidéo en MP3 — sans inscription.</p>
+      <p class="lead">Transformez vos vidéos en MP3 ou téléchargez un fichier depuis un lien direct, sans inscription.</p>
       <ul class="chips" aria-label="Points forts">
-        <li>Sans inscription</li><li>MP4 et MP3</li><li>Jusqu'à 1080p</li>
+        <li>Sans inscription</li><li>Plusieurs fichiers à la fois</li><li>Lien direct</li>
       </ul>
     </div>
     <div class="hero-mark" aria-hidden="true"><img src="/static/brand/logo-symbole.svg" alt=""></div>
@@ -39,91 +39,98 @@
 
 <main id="main" class="shell">
   <div class="tabs" role="tablist" aria-label="Choisir une fonction">
-    <button class="tab active" role="tab" id="tab-video" aria-selected="true" aria-controls="video-panel" data-tab="video">
-      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m0 0-5-5m5 5 5-5M5 20h14" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
-      Télécharger une vidéo
-    </button>
-    <button class="tab" role="tab" id="tab-audio" aria-selected="false" aria-controls="audio-panel" data-tab="audio" tabindex="-1">
+    <button class="tab active" role="tab" id="tab-file" aria-selected="true" aria-controls="file-panel" data-tab="file">
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 18V6l11-2v12M9 18a3 3 0 1 1-3-3 3 3 0 0 1 3 3Zm11-2a3 3 0 1 1-3-3 3 3 0 0 1 3 3Z" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>
       Convertir en MP3
     </button>
+    <button class="tab" role="tab" id="tab-link" aria-selected="false" aria-controls="link-panel" data-tab="link" tabindex="-1">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      Depuis un lien
+    </button>
   </div>
 
-  <section class="card" id="video-panel" role="tabpanel" aria-labelledby="tab-video">
-    <header class="card-head">
-      <span class="badge badge-red" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M8 5v14l11-7Z" fill="currentColor"/></svg></span>
-      <div><h2>Téléchargement vidéo</h2><p>Collez le lien d'une vidéo publique que vous êtes autorisé à télécharger.</p></div>
-    </header>
-    <form id="video-form" novalidate>
-      <label for="video-url">Lien de la vidéo</label>
-      <div class="url-row">
-        <input id="video-url" type="url" inputmode="url" autocomplete="off" placeholder="https://www.youtube.com/watch?v=…" required>
-        <button type="button" class="ghost" id="paste-btn">Coller</button>
-      </div>
-      <div id="preview" class="preview hidden" aria-live="polite">
-        <img id="preview-thumb" alt="" referrerpolicy="no-referrer">
-        <div class="preview-txt"><b id="preview-title"></b><span id="preview-meta"></span></div>
-      </div>
-      <p id="preview-error" class="inline-error hidden" role="alert"></p>
-
-      <label for="video-quality">Format et qualité</label>
-      <select id="video-quality">
-        <option value="best">Vidéo — meilleure qualité disponible</option>
-        <option value="1080">Vidéo — jusqu'à 1080p</option>
-        <option value="720">Vidéo — jusqu'à 720p</option>
-        <option value="480">Vidéo — jusqu'à 480p (plus léger)</option>
-        <option value="mp3">Audio MP3 (192 kb/s)</option>
-        <option value="audio">Audio d'origine (M4A / WebM)</option>
-      </select>
-      <button class="primary" type="submit" id="video-submit">Télécharger</button>
-    </form>
-  </section>
-
-  <section class="card hidden" id="audio-panel" role="tabpanel" aria-labelledby="tab-audio">
+  <section class="card" id="file-panel" role="tabpanel" aria-labelledby="tab-file">
     <header class="card-head">
       <span class="badge badge-blue" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M9 18V6l11-2v12" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/><circle cx="6" cy="18" r="3" fill="currentColor"/><circle cx="17" cy="16" r="3" fill="currentColor"/></svg></span>
-      <div><h2>Conversion en MP3</h2><p>Envoyez une vidéo, récupérez uniquement le son.</p></div>
+      <div><h2>Convertir des vidéos en MP3</h2><p>Ajoutez un ou plusieurs fichiers vidéo et récupérez uniquement le son.</p></div>
     </header>
     <form id="audio-form" novalidate>
-      <label for="video-file">Votre fichier vidéo</label>
+      <label for="video-file">Vos fichiers vidéo</label>
       <label class="drop" id="drop" for="video-file">
-        <input id="video-file" type="file" accept=".mp4,.mkv,.avi,.mov,.webm,video/*">
+        <input id="video-file" type="file" multiple accept=".mp4,.mkv,.avi,.mov,.webm,video/*">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 16V4m0 0-4 4m4-4 4 4M4 15v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>
-        <span id="drop-title"><b>Choisissez un fichier</b> ou glissez-le ici</span>
-        <small id="drop-hint">MP4, MKV, AVI, MOV, WEBM, <span id="max-upload">500</span> Mo maximum</small>
+        <span id="drop-title"><b>Choisissez des fichiers</b> ou glissez-les ici</span>
+        <small>MP4, MKV, AVI, MOV, WEBM. <span id="max-upload">500</span> Mo maximum par fichier, 10 fichiers à la fois.</small>
       </label>
+      <p id="file-error" class="inline-error hidden" role="alert"></p>
+      <ul id="file-list" class="file-list hidden" aria-label="Fichiers sélectionnés"></ul>
+
       <label for="audio-quality">Qualité du MP3</label>
       <select id="audio-quality">
-        <option value="0">Très élevée</option>
-        <option value="2" selected>Élevée (recommandée)</option>
-        <option value="4">Bonne</option>
-        <option value="6">Standard</option>
-        <option value="9">Fichier plus léger</option>
+        <option value="0">Très élevée (environ 245 kb/s)</option>
+        <option value="2" selected>Élevée (environ 190 kb/s, recommandée)</option>
+        <option value="4">Bonne (environ 165 kb/s)</option>
+        <option value="6">Standard (environ 130 kb/s)</option>
+        <option value="9">Fichier léger (environ 65 kb/s)</option>
       </select>
+
+      <details id="trim" class="adv hidden">
+        <summary>Couper l'audio (facultatif)</summary>
+        <div class="row2">
+          <div><label for="trim-start">Début</label><input id="trim-start" type="text" inputmode="decimal" placeholder="0:00" autocomplete="off"></div>
+          <div><label for="trim-end">Fin</label><input id="trim-end" type="text" inputmode="decimal" placeholder="ex. 2:30" autocomplete="off"></div>
+        </div>
+        <p class="hint">Format minutes:secondes. Laissez vide pour garder le début ou la fin d'origine.</p>
+      </details>
       <button class="primary" type="submit" id="audio-submit">Convertir en MP3</button>
     </form>
   </section>
 
-  <section id="result" class="card result hidden" aria-live="polite">
-    <div class="result-top">
-      <span class="state" id="state-icon"><i class="spin"></i></span>
-      <div><b id="result-title">Traitement en cours</b><p id="result-message">Veuillez patienter…</p></div>
+  <section class="card hidden" id="link-panel" role="tabpanel" aria-labelledby="tab-link">
+    <header class="card-head">
+      <span class="badge badge-red" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 3v12m0 0-5-5m5 5 5-5M5 20h14" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
+      <div><h2>Télécharger depuis un lien</h2><p>Collez un lien direct vers un fichier vidéo ou audio, ou l'adresse d'une page vidéo compatible.</p></div>
+    </header>
+    <form id="video-form" novalidate>
+      <label for="video-url">Adresse du lien</label>
+      <div class="url-row">
+        <input id="video-url" type="url" inputmode="url" autocomplete="off" placeholder="https://exemple.com/video.mp4" required>
+        <button type="button" class="ghost" id="paste-btn">Coller</button>
+      </div>
+      <div id="preview" class="preview hidden" aria-live="polite">
+        <div class="thumb"><img id="preview-thumb" alt="" referrerpolicy="no-referrer"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8l-5-5ZM14 3v5h5" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></svg></div>
+        <div class="preview-txt"><b id="preview-title"></b><span id="preview-meta"></span></div>
+      </div>
+      <p id="preview-error" class="inline-error hidden" role="alert"></p>
+
+      <label for="video-quality">Résultat souhaité</label>
+      <select id="video-quality">
+        <option value="best">Fichier d'origine (meilleure qualité)</option>
+        <option value="mp3">Audio MP3 uniquement</option>
+        <option value="1080">Vidéo jusqu'à 1080p</option>
+        <option value="720">Vidéo jusqu'à 720p</option>
+        <option value="480">Vidéo jusqu'à 480p (plus léger)</option>
+        <option value="audio">Audio d'origine (M4A ou WebM)</option>
+      </select>
+      <p id="quality-hint" class="hint hidden">Lien direct détecté : le fichier est téléchargé tel quel. Choisissez « Audio MP3 uniquement » pour n'en garder que le son.</p>
+      <button class="primary" type="submit" id="video-submit">Télécharger</button>
+    </form>
+  </section>
+
+  <section id="jobs-section" class="jobs hidden" aria-labelledby="jobs-title">
+    <div class="jobs-head">
+      <h2 id="jobs-title">Vos traitements</h2>
+      <button type="button" class="ghost sm" id="clear-jobs">Vider la liste</button>
     </div>
-    <div class="progress" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" id="progress"><span id="progress-bar"></span></div>
-    <div class="progress-meta"><span id="progress-value">0 %</span><span id="progress-state">En attente</span></div>
-    <div id="file-info" class="file-info hidden"><b id="file-name"></b><span id="file-size"></span></div>
-    <div class="result-actions">
-      <a id="download-result" class="primary download hidden" href="#" download>Télécharger le fichier</a>
-      <button type="button" class="ghost hidden" id="again-btn">Nouvelle demande</button>
-    </div>
+    <ul id="jobs-list" aria-live="polite"></ul>
   </section>
 
   <section class="steps" id="comment" aria-labelledby="steps-title">
     <h2 id="steps-title">Comment ça marche</h2>
     <ol>
-      <li><span class="num">1</span><div><b>Collez ou choisissez</b><p>Un lien de vidéo, ou un fichier de votre appareil.</p></div></li>
-      <li><span class="num">2</span><div><b>Lancez le traitement</b><p>La progression s'affiche en direct, sans rien installer.</p></div></li>
-      <li><span class="num">3</span><div><b>Récupérez votre fichier</b><p>Disponible 1 heure après la fin du traitement.</p></div></li>
+      <li><span class="num">1</span><div><b>Ajoutez vos fichiers</b><p>Une ou plusieurs vidéos de votre appareil, ou un lien direct.</p></div></li>
+      <li><span class="num">2</span><div><b>Lancez la conversion</b><p>Chaque fichier a sa propre barre de progression, sans rien installer.</p></div></li>
+      <li><span class="num">3</span><div><b>Téléchargez vos MP3</b><p>Un clic enregistre le fichier directement sur votre appareil.</p></div></li>
     </ol>
   </section>
 

@@ -70,3 +70,30 @@ def test_player_response_is_not_reported_as_bot():
 def test_download_unknown_job():
     r = client.get("/api/jobs/00000000-0000-0000-0000-000000000000/download")
     assert r.status_code == 404
+
+
+def test_parse_time():
+    from main import parse_time
+    assert parse_time("") is None
+    assert parse_time("1:30") == 90.0
+    assert parse_time("01:02:03") == 3723.0
+    import pytest
+    from fastapi import HTTPException
+    with pytest.raises(HTTPException):
+        parse_time("abc")
+
+
+def test_direct_filename():
+    from main import _direct_filename
+    assert _direct_filename(None, "https://x.com/R%C3%A9union%20%C3%A9quipe.mp4?x=1", "video/mp4") == "Reunion equipe.mp4"
+    assert _direct_filename(None, "https://x.com/stream?id=5", "video/webm").endswith(".webm")
+
+
+def test_convert_rejects_bad_trim():
+    r = client.post(
+        "/api/convert",
+        files={"file": ("a.mp4", b"x", "video/mp4")},
+        data={"quality": "2", "start": "2:00", "end": "1:00"},
+    )
+    assert r.status_code in (400, 429)
+
