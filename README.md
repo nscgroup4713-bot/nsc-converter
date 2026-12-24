@@ -9,6 +9,7 @@ Stack : **FastAPI · yt-dlp · FFmpeg · Deno · Supabase · Docker · Render**.
 
 - **Conversion vidéo vers MP3** (FFmpeg) : MP4, MKV, AVI, MOV, WEBM, 500 Mo max par fichier, **jusqu'à 10 fichiers à la fois**, glisser-déposer, qualité réglable (65 à 245 kb/s), **découpe facultative** début/fin, progression réelle par fichier.
 - **Téléchargement depuis un lien** : lien direct vers un fichier vidéo ou audio (téléchargé tel quel ou converti en MP3), ou page vidéo compatible via yt-dlp. Aperçu automatique du lien (nom, taille).
+- **Liens directs téléchargés par le navigateur** : quand le site d'origine l'autorise (CORS ou pièce jointe), le navigateur de l'utilisateur télécharge lui-même le fichier, ce qui économise la bande passante du serveur. En cas d'échec, le serveur prend automatiquement le relais. La conversion en MP3 passe toujours par le serveur.
 - **Téléchargement direct** : le bouton enregistre le fichier sur l'appareil, sans ouvrir de nouvelle page.
 - **Administration** : statistiques, historique avec messages d'erreur, filtres, état du serveur (version yt-dlp, moteur JavaScript, cookies).
 - **Sécurité** : rate limiting, anti-SSRF (revérifié à chaque redirection), cookies httpOnly, secret de session obligatoire, nettoyage périodique.
@@ -33,6 +34,10 @@ YouTube change régulièrement son fonctionnement. Il faut :
 
 La page `/admin` affiche la version de yt-dlp et la présence du moteur JavaScript. Si YouTube échoue encore,
 faites **Manual Deploy → Clear build cache & deploy** sur Render pour réinstaller la dernière version.
+
+## Affichage mobile
+
+Les listes (fichiers, traitements, étapes) utilisent des colonnes `minmax(0, 1fr)` : un nom de fichier très long est coupé avec « … » au lieu d'élargir la page. Test de contrôle : aucune largeur de page supérieure à l'écran à 320, 360 et 390 px.
 
 ## Déploiement (Render)
 

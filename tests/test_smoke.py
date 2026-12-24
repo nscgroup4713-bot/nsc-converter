@@ -104,3 +104,13 @@ def test_youtube_refused_when_disabled():
         r = client.post("/api/preview", json={"url": "https://youtu.be/YOcmSsBfafg"})
         assert r.status_code == 400 and "YouTube" in r.json()["detail"]
 
+
+def test_client_download_method():
+    from main import client_download_method as f
+    base = {"direct": True, "size": 1000, "cors": False, "attachment": False}
+    assert f({**base, "cors": True}, "best") == "fetch"
+    assert f({**base, "attachment": True}, "best") == "frame"
+    assert f(base, "best") is None                      # ni CORS ni pièce jointe : le serveur télécharge
+    assert f({**base, "cors": True}, "mp3") is None     # la conversion passe toujours par le serveur
+    assert f({**base, "cors": True, "size": 300 * 1024 * 1024}, "best") is None
+

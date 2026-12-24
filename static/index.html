@@ -67,11 +67,11 @@
 
       <label for="audio-quality">Qualité du MP3</label>
       <select id="audio-quality">
-        <option value="0">Très élevée (environ 245 kb/s)</option>
-        <option value="2" selected>Élevée (environ 190 kb/s, recommandée)</option>
-        <option value="4">Bonne (environ 165 kb/s)</option>
-        <option value="6">Standard (environ 130 kb/s)</option>
-        <option value="9">Fichier léger (environ 65 kb/s)</option>
+        <option value="0">Très élevée, 245 kb/s</option>
+        <option value="2" selected>Élevée, 190 kb/s (conseillée)</option>
+        <option value="4">Bonne, 165 kb/s</option>
+        <option value="6">Standard, 130 kb/s</option>
+        <option value="9">Léger, 65 kb/s</option>
       </select>
 
       <details id="trim" class="adv hidden">
@@ -126,7 +126,7 @@
         <option value="480">Vidéo jusqu'à 480p (plus léger)</option>
         <option value="audio">Audio d'origine (M4A ou WebM)</option>
       </select>
-      <p id="quality-hint" class="hint hidden">Lien direct détecté : le fichier est téléchargé tel quel, choisissez « Audio MP3 uniquement » pour n'en garder que le son</p>
+      <p id="quality-hint" class="hint hidden">Lien direct détecté : le fichier est téléchargé tel quel, depuis votre navigateur quand le site d'origine l'autorise et sinon depuis notre serveur, choisissez « Audio MP3 uniquement » pour n'en garder que le son</p>
       <button class="primary" type="submit" id="video-submit">Télécharger</button>
     </form>
   </section>

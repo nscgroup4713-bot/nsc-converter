@@ -115,6 +115,18 @@ function addJob(title, message) {
       if (name) a.setAttribute("download", name);
       a.classList.remove("hidden");
     },
+    doneClient(name, size, href) {
+      this.finished = true; active.delete(this);
+      li.classList.add("is-done");
+      q(".state").className = "state done"; q(".state").innerHTML = ICON_CHECK;
+      this.progress(100, STATE_LABELS.completed);
+      if (name) this.title(name);
+      this.message([fmtSize(size), "Téléchargé depuis votre navigateur"].filter(Boolean).join(" | "));
+      const a = q(".job-actions a");
+      a.href = href;
+      if (name) a.setAttribute("download", name);
+      a.classList.remove("hidden");
+    },
     fail(msg) {
       this.finished = true; active.delete(this);
       li.classList.add("is-error");
@@ -248,6 +260,117 @@ $("#audio-form").addEventListener("submit", async e => {
   btn.disabled = false;
 });
 
+// ---------- Téléchargement par le navigateur (liens directs) ----------
+const CLIENT_FETCH_MAX = 200 * 1024 * 1024;
+const blobUrls = [];
+
+// ---------- Application Android : enregistrement des fichiers créés dans le navigateur ----------
+// Dans l'application, window.NSCAndroid existe : le site lui envoie le fichier par morceaux
+const NATIVE = !!(window.NSCAndroid && typeof window.NSCAndroid.postMessage === "function");
+function blobToBase64(blob) {
+  return new Promise((resolve, reject) => {
+    const fr = new FileReader();
+    fr.onload = () => resolve(String(fr.result).split(",")[1] || "");
+    fr.onerror = () => reject(fr.error);
+    fr.readAsDataURL(blob);
+  });
+}
+async function nativeSave(blob, name) {
+  const id = Math.random().toString(36).slice(2);
+  const send = o => window.NSCAndroid.postMessage(JSON.stringify(o));
+  const STEP = 768 * 1024;   // multiple de 3 : chaque morceau est un base64 complet
+  send({ t: "begin", id, name, mime: blob.type || "application/octet-stream" });
+  try {
+    for (let o = 0; o < blob.size; o += STEP) {
+      send({ t: "chunk", id, d: await blobToBase64(blob.slice(o, o + STEP)) });
+    }
+    send({ t: "end", id });
+  } catch (e) {
+    send({ t: "abort", id });
+    throw e;
+  }
+}
+// Bouton « Télécharger » d'un fichier en mémoire : on l'enregistre via l'application
+document.addEventListener("click", async e => {
+  const a = NATIVE && e.target.closest ? e.target.closest('a[href^="blob:"]') : null;
+  if (!a) return;
+  e.preventDefault();
+  try {
+    const blob = await (await fetch(a.href)).blob();
+    await nativeSave(blob, a.getAttribute("download") || "fichier");
+  } catch (_) {}
+});
+
+function startFrameDownload(url) {
+  // Le site d'origine envoie le fichier en pièce jointe : un cadre caché le télécharge sans quitter la page
+  const f = document.createElement("iframe");
+  f.style.display = "none";
+  f.src = url;
+  document.body.appendChild(f);
+  setTimeout(() => f.remove(), 60000);
+}
+
+async function fetchDownload(ctrl, d) {
+  const resp = await fetch(d.url, { mode: "cors", credentials: "omit", referrerPolicy: "no-referrer" });
+  if (!resp.ok || !resp.body) throw new Error("refus du site d'origine");
+  const total = d.size || Number(resp.headers.get("content-length")) || 0;
+  const reader = resp.body.getReader();
+  const chunks = [];
+  let got = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    got += value.length;
+    if (got > CLIENT_FETCH_MAX) { reader.cancel(); throw new Error("fichier trop volumineux pour le navigateur"); }
+    chunks.push(value);
+    if (total) {
+      ctrl.progress((got / total) * 100, "Téléchargement");
+      ctrl.message(`Téléchargement depuis votre navigateur… ${fmtSize(got)} sur ${fmtSize(total)}`);
+    } else {
+      ctrl.message(`Téléchargement depuis votre navigateur… ${fmtSize(got)}`);
+    }
+  }
+  const blob = new Blob(chunks, { type: resp.headers.get("content-type") || "application/octet-stream" });
+  const href = URL.createObjectURL(blob);
+  blobUrls.push(href);
+  if (NATIVE) {
+    await nativeSave(blob, d.filename || "fichier");
+  } else {
+    const a = document.createElement("a");
+    a.href = href; a.download = d.filename || "fichier";
+    document.body.appendChild(a); a.click(); a.remove();
+  }
+  ctrl.doneClient(d.filename, got, href);
+}
+
+// Retourne true si le navigateur a pris en charge le téléchargement, false pour basculer sur le serveur
+async function clientDownload(ctrl, d) {
+  ctrl.message("Téléchargement directement depuis votre navigateur…");
+  try {
+    if (d.method === "fetch") {
+      await fetchDownload(ctrl, d);
+    } else {
+      startFrameDownload(d.url);
+      ctrl.doneClient(d.filename, d.size, d.url);
+    }
+    return true;
+  } catch (_) {
+    ctrl.progress(0, "");
+    ctrl.message("Le téléchargement direct a échoué, le serveur prend le relais…");
+    return false;
+  }
+}
+
+async function postDownload(body) {
+  const r = await fetch("/api/download", {
+    method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  const d = await parseJson(r);
+  if (!r.ok) throw new Error(d.detail || "Demande impossible");
+  return d;
+}
+
 // ---------- Depuis un lien ----------
 const urlInput = $("#video-url");
 function looksLikeUrl(v) { return /^https?:\/\/\S+\.\S+/i.test(v.trim()); }
@@ -335,12 +458,17 @@ $("#video-form").addEventListener("submit", async e => {
   const ctrl = addJob(lastPreviewTitle || host, "Vérification du lien…");
   $("#jobs-section").scrollIntoView({ behavior: "smooth", block: "nearest" });
   try {
-    const r = await fetch("/api/download", {
-      method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ url, quality: $("#video-quality").value }),
-    });
-    const d = await parseJson(r);
-    if (!r.ok) throw new Error(d.detail || "Demande impossible");
+    const body = { url, quality: $("#video-quality").value };
+    let d = await postDownload(body);
+    if (d.mode === "client") {
+      urlInput.value = ""; clearPreview();
+      if (await clientDownload(ctrl, d)) return;
+      d = await postDownload({ ...body, server: true });
+      ctrl.progress(0, STATE_LABELS.queued);
+      ctrl.message("En attente de traitement…");
+      track(ctrl, d.id);
+      return;
+    }
     ctrl.progress(0, STATE_LABELS.queued);
     ctrl.message("En attente de traitement…");
     track(ctrl, d.id);

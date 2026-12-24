@@ -44,6 +44,7 @@ CONTENT_TYPE_EXT = {
     "audio/webm": ".webm", "audio/opus": ".opus",
 }
 USER_AGENT = "Mozilla/5.0 (compatible; NSC-Converter/1.7; +https://nsc-converter.onrender.com)"
+CLIENT_FETCH_MAX = 200 * 1024 * 1024  # au-delà, le navigateur ne charge pas le fichier en mémoire
 MAX_BATCH_RATE = 30  # demandes par minute et par adresse (plusieurs fichiers à la fois)
 OUTPUT_BUCKET = os.getenv("SUPABASE_STORAGE_BUCKET", "nsc-converter")
 JOB_TTL_HOURS = int(os.getenv("JOB_TTL_HOURS", "6"))
@@ -304,15 +305,18 @@ def refuse_youtube_if_disabled(url: str) -> None:
         raise HTTPException(400, YOUTUBE_BLOCKED_MESSAGE)
 
 
-async def probe_url(url: str) -> dict:
+async def probe_url(url: str, origin: str | None = None) -> dict:
     """Examine un lien sans le télécharger : lien direct vers un média ou page web ?
     Chaque redirection est revérifiée (anti-SSRF)"""
     check_public_url(url)
     current = url
     status, headers = 0, {}
     try:
+        probe_headers = {"User-Agent": USER_AGENT}
+        if origin:
+            probe_headers["Origin"] = origin  # permet de lire la réponse CORS du site d'origine
         async with httpx.AsyncClient(
-            follow_redirects=False, timeout=8.0, headers={"User-Agent": USER_AGENT}
+            follow_redirects=False, timeout=8.0, headers=probe_headers
         ) as client:
             for _ in range(5):
                 r = await client.head(current)
@@ -341,7 +345,26 @@ async def probe_url(url: str) -> dict:
     name = _direct_filename(headers.get("content-disposition"), current, ctype) if direct else ""
     if direct and Path(name).suffix.lower() not in DIRECT_EXTENSIONS:
         direct = False
-    return {"final": current, "direct": direct, "ctype": ctype, "size": size, "name": name}
+    acao = (headers.get("access-control-allow-origin") or "").strip()
+    cors = bool(acao) and (acao == "*" or (origin is not None and acao.rstrip("/") == origin.rstrip("/")))
+    attachment = (headers.get("content-disposition") or "").strip().lower().startswith("attachment")
+    return {"final": current, "direct": direct, "ctype": ctype, "size": size, "name": name,
+            "cors": cors, "attachment": attachment}
+
+
+def client_download_method(info: dict, quality: str) -> str | None:
+    """Décide si le navigateur peut télécharger lui-même le fichier (sinon : le serveur s'en charge).
+    « fetch » : lecture directe autorisée par le site d'origine (CORS), avec progression.
+    « frame » : le site d'origine impose un téléchargement en pièce jointe.
+    None      : passage par le serveur (MP3, page vidéo, site qui n'autorise pas le navigateur)."""
+    if quality == "mp3" or not info.get("direct"):
+        return None
+    size = info.get("size") or 0
+    if info.get("cors") and size <= CLIENT_FETCH_MAX:
+        return "fetch"
+    if info.get("attachment"):
+        return "frame"
+    return None
 
 
 # ---------- yt-dlp ----------
@@ -822,12 +845,13 @@ async def preview_video(request: Request):
     body = await request.json()
     raw = str(body.get("url", "")).strip()
     refuse_youtube_if_disabled(raw)
-    info = await probe_url(raw)
+    info = await probe_url(raw, request.headers.get("origin"))
     if info["direct"]:
         return {
             "kind": "direct", "title": info["name"],
             "uploader": urlparse(info["final"]).hostname or "",
             "duration": None, "thumbnail": None, "size": info["size"],
+            "browser_download": client_download_method(info, "best") is not None,
         }
     try:
         data = await asyncio.to_thread(fetch_preview, info["final"])
@@ -846,8 +870,19 @@ async def download_video(request: Request, background: BackgroundTasks):
         raise HTTPException(400, "Qualité invalide")
     raw = str(body.get("url", "")).strip()
     refuse_youtube_if_disabled(raw)
-    info = await probe_url(raw)
+    info = await probe_url(raw, request.headers.get("origin"))
     refuse_youtube_if_disabled(info["final"])
+    # Lien direct : le navigateur télécharge lui-même quand c'est possible (économise le serveur).
+    # Si cela échoue, le site renvoie "server": true et le serveur prend le relais.
+    method = None if body.get("server") else client_download_method(info, quality)
+    if method:
+        record = {
+            "id": str(uuid.uuid4()), "kind": "video", "source_name": info["name"],
+            "status": "completed", "progress": 100, "created_at": now_iso(),
+        }
+        log_job(record)
+        return {"mode": "client", "method": method, "url": info["final"],
+                "filename": info["name"], "size": info["size"]}
     jid = str(uuid.uuid4())
     job = {
         "id": jid, "kind": "mp3" if quality == "mp3" else "video",
